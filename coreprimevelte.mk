@@ -60,12 +60,6 @@ PRODUCT_PACKAGES += \
 # I want busybox :)
 PRODUCT_PACKAGES += busybox
 
-ifneq ($(TARGET_BUILD_VARIANT),user) 
-ADDITIONAL_DEFAULT_PROPERTIES += \
-    ro.secure=0 \
-    ro.adb.secure=0
-endif
-
 # Inherit from 
 $(call inherit-product, device/samsung/pxa1908-common/pxa1908-common.mk)
 
