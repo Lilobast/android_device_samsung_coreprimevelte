@@ -18,6 +18,7 @@
 DEVICE_PATH := device/samsung/coreprimevelte
 
 TARGET_OTA_ASSERT_DEVICE := coreprimevelte
+TARGET_RELEASETOOLS_EXTENSIONS := $(DEVICE_PATH)
 
 # Init
 TARGET_PROVIDES_INIT_TARGET_RC := true
