@@ -16,6 +16,15 @@ Display | 4.5"
 LineageOS 14.1 (Android 7.1) for the SM-G361F (`coreprimevelte`). A LineageOS 16.0 port is on the
 `lineage-16.0` branch.
 
+## Build environment
+Ubuntu 18.04, OpenJDK 8, Python 2.7 and 3.6, git-lfs, about 110 GB of free space.
+```
+export LC_ALL=C
+export ANDROID_JACK_VM_ARGS="-Dfile.encoding=UTF-8 -XX:+TieredCompilation -Xmx6g"
+```
+Jack needs TLSv1 and TLSv1.1: remove both from `jdk.tls.disabledAlgorithms` in
+`/etc/java-8-openjdk/security/java.security` on recent OpenJDK 8 packages.
+
 ## Building
 Local manifest, `.repo/local_manifests/coreprimevelte.xml`:
 ```xml
@@ -54,6 +63,7 @@ Then:
 ```
 repo init -u https://github.com/LineageOS/android.git -b cm-14.1
 repo sync -c -j8
+(cd external/chromium-webview/prebuilt/arm && git lfs install --local && git lfs pull)
 device/samsung/coreprimevelte/coreprimevelte_patchs/apply.sh
 source build/envsetup.sh && lunch lineage_coreprimevelte-userdebug && mka bacon
 ```
