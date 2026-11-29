@@ -17,6 +17,12 @@ LineageOS 16.0 (Android 9) for the SM-G361F (`coreprimevelte`), ported from the 
 branch. The 3.14 kernel carries backports for Pie: android-3.18 binder, ambient capabilities,
 FunctionFS for adb, getrandom(2) and mmap_rnd_bits.
 
+## Build environment
+Ubuntu 18.04, OpenJDK 8, Python 2.7 and 3.6, git-lfs, about 110 GB of free space.
+```
+export LC_ALL=C
+```
+
 ## Building
 Local manifest, `.repo/local_manifests/coreprimevelte.xml`:
 ```xml
@@ -54,6 +60,7 @@ Then:
 ```
 repo init -u https://github.com/LineageOS/android.git -b lineage-16.0
 repo sync -c -j8
+(cd external/chromium-webview/prebuilt/arm && git lfs install --local && git lfs pull)
 device/samsung/coreprimevelte/coreprimevelte_patchs/apply.sh
 source build/envsetup.sh && lunch lineage_coreprimevelte-userdebug && mka bacon
 ```
@@ -62,9 +69,9 @@ frameworks/av, base, native, hardware/interfaces, hardware/marvell/bt, hardware/
 Settings, system/core, system/nfc, vendor/lineage). `apply.sh` applies them with `git am` and
 checks the result against the trees of the release (`release-trees.txt`); re-running is safe.
 
-The update-binary of a Pie zip cannot read TWRP 3.0.2's property format, so its
-`getprop("ro.product.device")` assert fails there. Flash with a newer TWRP, or remove that assert
-line from `META-INF/com/google/android/updater-script`.
+The update-binary of a Pie zip cannot read TWRP 3.0.2's property format. `releasetools.py` therefore
+makes the device check of the zip also accept the recovery's own getprop or default.prop, so the same
+zip installs from TWRP 3.0.2 and newer and still refuses other devices.
 
 ## Status (2026-11-17 build)
 Works: GPU UI with HWC composition, 720p/1080p hardware video, audio, both cameras, Wi-Fi,
