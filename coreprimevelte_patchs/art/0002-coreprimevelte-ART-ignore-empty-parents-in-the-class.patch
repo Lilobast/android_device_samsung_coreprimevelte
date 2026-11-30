@@ -1,0 +1,56 @@
+From 8635eba071e619e4037a75323035ea8d0769481a Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Mon, 30 Nov 2026 03:09:28 +0100
+Subject: [PATCH 2/2] coreprimevelte: ART: ignore empty parents in the class
+ loader context check
+
+Without preopted jars the system server rejected its compiled services.jar and wifi-service.jar (its class loader has an empty parent, the compile context does not) and ran them interpreted.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ia4f1e33cc546def346cc0343d460c2afa554193e
+---
+ runtime/class_loader_context.cc | 24 +++++++++++++++++++-----
+ 1 file changed, 19 insertions(+), 5 deletions(-)
+
+diff --git a/runtime/class_loader_context.cc b/runtime/class_loader_context.cc
+index 4afc44c..7a36ffe 100644
+--- a/runtime/class_loader_context.cc
++++ b/runtime/class_loader_context.cc
+@@ -694,15 +694,29 @@ bool ClassLoaderContext::VerifyClassLoaderContextMatch(const std::string& contex
+     return true;
+   }
+ 
+-  if (expected_context.class_loader_chain_.size() != class_loader_chain_.size()) {
+-    LOG(WARNING) << "ClassLoaderContext size mismatch. expected="
+-        << expected_context.class_loader_chain_.size()
+-        << ", actual=" << class_loader_chain_.size()
++  // Parents at the end of the chain without any dex file cannot provide classes: ignore them.
++  // The system server's class loader has such a parent (the system class loader) and the context
++  // used to compile its jars does not. Without preopted (stripped) jars, the mismatch would make
++  // the duplicate classes check reject the compiled code.
++  auto chain_size = [](const std::vector<ClassLoaderInfo>& chain) {
++    size_t size = chain.size();
++    while (size > 1 && chain[size - 1].type == kPathClassLoader
++           && chain[size - 1].classpath.empty()) {
++      size--;
++    }
++    return size;
++  };
++  const size_t actual_size = chain_size(class_loader_chain_);
++  const size_t expected_size = chain_size(expected_context.class_loader_chain_);
++
++  if (expected_size != actual_size) {
++    LOG(WARNING) << "ClassLoaderContext size mismatch. expected=" << expected_size
++        << ", actual=" << actual_size
+         << " (" << context_spec << " | " << EncodeContextForOatFile("") << ")";
+     return false;
+   }
+ 
+-  for (size_t i = 0; i < class_loader_chain_.size(); i++) {
++  for (size_t i = 0; i < actual_size; i++) {
+     const ClassLoaderInfo& info = class_loader_chain_[i];
+     const ClassLoaderInfo& expected_info = expected_context.class_loader_chain_[i];
+     if (info.type != expected_info.type) {
+-- 
+2.17.1
+

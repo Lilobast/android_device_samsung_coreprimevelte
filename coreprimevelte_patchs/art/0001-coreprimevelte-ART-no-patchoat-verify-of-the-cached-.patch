@@ -1,8 +1,8 @@
-From 59e73940504022db81fe967683dc7f490ee8fcee Mon Sep 17 00:00:00 2001
+From 154c02ff64af2a326af39207324178b9f2725287 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Thu, 12 Nov 2026 16:17:53 +0100
-Subject: [PATCH] coreprimevelte: ART: no patchoat verify of the cached boot
- image without a /system image
+Subject: [PATCH 1/2] coreprimevelte: ART: no patchoat verify of the cached
+ boot image without a /system image
 
 Change-Id: I0020badc13b979e78c8b10458e0bc1b59047d3f6
 ---

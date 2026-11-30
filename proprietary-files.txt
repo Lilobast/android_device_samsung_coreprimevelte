@@ -108,14 +108,11 @@ lib/hw/vibrator.default.so
 
 
 # Vendor libs
-vendor/Khronos/OpenCL/vendors/ocl32_mrvl.icd
 vendor/firmware/sec_s3fwrn7_firmware.bin
 vendor/lib/libWVStreamControlAPI_L3.so
 vendor/lib/libwvdrm_L3.so
 vendor/lib/mediadrm/libdrmclearkeyplugin.so
 vendor/lib/mediadrm/libwvdrmengine.so
-vendor/media/LMspeed_508.emd
-vendor/media/PFFprec_600.emd
 
 # Extras
 #lib/libxml2.so
