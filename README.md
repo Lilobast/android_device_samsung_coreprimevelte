@@ -64,7 +64,7 @@ repo sync -c -j8
 device/samsung/coreprimevelte/coreprimevelte_patchs/apply.sh
 source build/envsetup.sh && lunch lineage_coreprimevelte-userdebug && mka bacon
 ```
-`coreprimevelte_patchs/<project>/*.patch` are 41 commits on 13 LineageOS projects (art, bionic,
+`coreprimevelte_patchs/<project>/*.patch` are 42 commits on 14 LineageOS projects (art, bionic, build/make,
 frameworks/av, base, native, hardware/interfaces, hardware/marvell/bt, hardware/ril, FMRadio,
 Settings, system/core, system/nfc, vendor/lineage). `apply.sh` applies them with `git am` and
 checks the result against the trees of the release (`release-trees.txt`); re-running is safe.
@@ -78,6 +78,12 @@ Works: GPU UI with HWC composition, 720p/1080p hardware video, screen recording,
 photos and video recording (back camera), audio, Wi-Fi, Bluetooth, NFC, sensors, GPS engine, MTP,
 modem (baseband, IMEI, SIM state), offline charging, zram swap, LiveDisplay, secure adb, SELinux
 enforcing (the Marvell modem/GPS/wireless daemons are permissive domains).
+
+Security: the LineageOS 16.0 sources carry the Android backports up to the November 2025 bulletin
+(shown as 2025-11-01). The kernel is Linux 3.14.79 (the last 3.14 release) with about 350 later fixes
+from 3.16.y and 4.4.y, among them CVE-2016-5195, CVE-2017-7533, CVE-2019-11477/11478/11479,
+CVE-2020-29661, CVE-2021-0920 and CVE-2021-33909. It is not a maintained kernel: not everything
+found since 2016 is fixed, and the vendor firmware and blobs stay at the level of the stock ROM.
 
 Calls, SMS and mobile data follow the stock RIL formats but have never been tested with a SIM. Do
 not rely on this build for emergency calls. Also not tested: front camera video, GPS outdoors, FM
