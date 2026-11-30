@@ -64,7 +64,7 @@ repo sync -c -j8
 device/samsung/coreprimevelte/coreprimevelte_patchs/apply.sh
 source build/envsetup.sh && lunch lineage_coreprimevelte-userdebug && mka bacon
 ```
-`coreprimevelte_patchs/<project>/*.patch` are 36 commits on 13 LineageOS projects (art, bionic,
+`coreprimevelte_patchs/<project>/*.patch` are 39 commits on 13 LineageOS projects (art, bionic,
 frameworks/av, base, native, hardware/interfaces, hardware/marvell/bt, hardware/ril, FMRadio,
 Settings, system/core, system/nfc, vendor/lineage). `apply.sh` applies them with `git am` and
 checks the result against the trees of the release (`release-trees.txt`); re-running is safe.
@@ -73,13 +73,16 @@ The update-binary of a Pie zip cannot read TWRP 3.0.2's property format. `releas
 makes the device check of the zip also accept the recovery's own getprop or default.prop, so the same
 zip installs from TWRP 3.0.2 and newer and still refuses other devices.
 
-## Status (2026-11-17 build)
-Works: GPU UI with HWC composition, 720p/1080p hardware video, audio, both cameras, Wi-Fi,
-Bluetooth, NFC, sensors, GPS engine, MTP, modem (baseband, IMEI, SIM state), offline charging,
-zram swap, LiveDisplay, secure adb, SELinux enforcing (the Marvell modem/GPS/wireless daemons are
-permissive domains). Not tested: calls, SMS and mobile data (no SIM was available), GPS outdoors,
-FM with a headset, NFC tags, deep-sleep drain. Widevine is not included (the stock L3 blobs don't
-load on Pie). The Skia GL HWUI pipeline is broken on this GPU: `debug.hwui.renderer=opengl`.
+## Status (2026-11-30 build)
+Works: GPU UI with HWC composition, 720p/1080p hardware video, screen recording, camera preview,
+photos and video recording (back camera), audio, Wi-Fi, Bluetooth, NFC, sensors, GPS engine, MTP,
+modem (baseband, IMEI, SIM state), offline charging, zram swap, LiveDisplay, secure adb, SELinux
+enforcing (the Marvell modem/GPS/wireless daemons are permissive domains).
+
+Calls, SMS and mobile data follow the stock RIL formats but have never been tested with a SIM. Do
+not rely on this build for emergency calls. Also not tested: front camera video, GPS outdoors, FM
+with a headset, NFC tags, deep-sleep drain. Widevine is not included (the stock L3 blobs don't load
+on Pie). The Skia GL HWUI pipeline is broken on this GPU: `debug.hwui.renderer=opengl`.
 
 ## Credits
 notnoelchannel and Nemirtingas for the original pxa1908 / coreprimevelte trees
