@@ -1,0 +1,179 @@
+From d57bf7a93c06293a34548cc0c880b86c223aae63 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Mon, 30 Nov 2026 01:33:13 +0100
+Subject: [PATCH 2/2] coreprimevelte: libril: Samsung calls, data registration
+ and signal
+
+Checked against the stock libril and libsec-ril: dial with call details, emergency calls as request 10001, call type for answer, call index in the low byte, 7 data registration strings, extra data above the low byte of the signal values.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I160e4fb6eeb5162e49eacfb4b8897b9fe3867ec1
+---
+ libril/ril_service.cpp | 88 +++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 83 insertions(+), 5 deletions(-)
+
+diff --git a/libril/ril_service.cpp b/libril/ril_service.cpp
+index c96f514..dff2173 100644
+--- a/libril/ril_service.cpp
++++ b/libril/ril_service.cpp
+@@ -30,6 +30,7 @@
+ #include <ril_service.h>
+ #include <hidl/HidlTransportSupport.h>
+ #include <utils/SystemClock.h>
++#include <cutils/properties.h>
+ #include <inttypes.h>
+ 
+ #define INVALID_HEX_CHAR 16
+@@ -910,6 +911,53 @@ Return<void> RadioImpl::getCurrentCalls(int32_t serial) {
+     return Void();
+ }
+ 
++/*
++ * Samsung (pxa1908, G361FXXU1APB1) call requests, checked against the stock libril and libsec-ril:
++ * libsec-ril reads the call details when the dial struct is 16 bytes long (12: plain RIL_Dial) and
++ * takes emergency calls as request 10001, with the same struct.
++ */
++#define RIL_REQUEST_SAMSUNG_DIAL_EMERGENCY_CALL 10001
++
++typedef struct {
++    int call_type;      /* 0 = voice */
++    int call_domain;    /* 1 = CS, 3 = emergency (values used by the stock framework) */
++    int num_extras;
++    int reserved;
++    char **extras;
++} RIL_CallDetails_Samsung;
++
++typedef struct {
++    char *address;
++    int clir;
++    RIL_UUS_Info *uusInfo;
++    RIL_CallDetails_Samsung *callDetails;
++} RIL_Dial_Samsung;
++
++/* Set from the card status: without a SIM more numbers count as emergency numbers. */
++static bool sSamsungSimPresent = false;
++
++static bool isInNumberList(const char *list, const char *number) {
++    size_t len = strlen(number);
++    while (*list != '\0') {
++        size_t n = strcspn(list, ",");
++        if (n == len && len != 0 && strncmp(list, number, n) == 0) return true;
++        list += n;
++        if (*list == ',') list++;
++    }
++    return false;
++}
++
++/* Same rules as PhoneNumberUtils.isEmergencyNumber(), exact match. */
++static bool isEmergencyNumber(const char *number) {
++    char ecclist[PROPERTY_VALUE_MAX];
++    if (number == NULL) return false;
++    if (isInNumberList("112,911", number)) return true;
++    property_get("ril.ecclist", ecclist, "");
++    if (ecclist[0] == '\0') property_get("ro.ril.ecclist", ecclist, "");
++    if (ecclist[0] != '\0') return isInNumberList(ecclist, number);
++    return !sSamsungSimPresent && isInNumberList("000,08,110,118,119,999", number);
++}
++
+ Return<void> RadioImpl::dial(int32_t serial, const Dial& dialInfo) {
+ #if VDBG
+     RLOGD("dial: serial %d", serial);
+@@ -918,7 +966,8 @@ Return<void> RadioImpl::dial(int32_t serial, const Dial& dialInfo) {
+     if (pRI == NULL) {
+         return Void();
+     }
+-    RIL_Dial dial = {};
++    RIL_Dial_Samsung dial = {};
++    RIL_CallDetails_Samsung callDetails = {};
+     RIL_UUS_Info uusInfo = {};
+     int32_t sizeOfDial = sizeof(dial);
+ 
+@@ -945,7 +994,15 @@ Return<void> RadioImpl::dial(int32_t serial, const Dial& dialInfo) {
+         dial.uusInfo = &uusInfo;
+     }
+ 
+-    CALL_ONREQUEST(RIL_REQUEST_DIAL, &dial, sizeOfDial, pRI, mSlotId);
++    bool emergency = isEmergencyNumber(dial.address);
++    callDetails.call_domain = emergency ? 3 : 1;
++    dial.callDetails = &callDetails;
++    if (emergency) {
++        dial.uusInfo = NULL;
++        RLOGD("dial: emergency call");
++    }
++    CALL_ONREQUEST(emergency ? RIL_REQUEST_SAMSUNG_DIAL_EMERGENCY_CALL : RIL_REQUEST_DIAL,
++            &dial, sizeOfDial, pRI, mSlotId);
+ 
+     memsetAndFreeStrings(2, dial.address, uusInfo.uusData);
+ 
+@@ -1278,7 +1335,8 @@ Return<void> RadioImpl::acceptCall(int32_t serial) {
+ #if VDBG
+     RLOGD("acceptCall: serial %d", serial);
+ #endif
+-    dispatchVoid(serial, mSlotId, RIL_REQUEST_ANSWER);
++    /* Samsung: the call type (0 = voice) */
++    dispatchInts(serial, mSlotId, RIL_REQUEST_ANSWER, 1, 0);
+     return Void();
+ }
+ 
+@@ -3053,6 +3111,7 @@ int radio::getIccCardStatusResponse(int slotId,
+             if (num < 0) num = 0;
+             if (num > RIL_CARD_MAX_APPS) num = RIL_CARD_MAX_APPS;
+             cardStatus.cardState = (CardState) p_cur->card_state;
++            sSamsungSimPresent = p_cur->card_state == RIL_CARDSTATE_PRESENT;
+             cardStatus.universalPinState = (PinState) p_cur->universal_pin_state;
+             cardStatus.gsmUmtsSubscriptionAppIndex =
+                     cardAppIndex(p_cur->gsm_umts_subscription_app_index, num);
+@@ -3272,7 +3331,8 @@ int radio::getCurrentCallsResponse(int slotId,
+                 RIL_Call *p_cur = ((RIL_Call **) response)[i];
+                 /* each call info */
+                 calls[i].state = (CallState) p_cur->state;
+-                calls[i].index = p_cur->index;
++                /* Samsung packs extra call information above the low byte */
++                calls[i].index = p_cur->index & 0xff;
+                 calls[i].toa = p_cur->toa;
+                 calls[i].isMpty = p_cur->isMpty;
+                 calls[i].isMT = p_cur->isMT;
+@@ -3911,6 +3971,8 @@ int radio::getDataRegistrationStateResponse(int slotId,
+             if (e == RIL_E_SUCCESS) responseInfo.error = RadioError::INVALID_RESPONSE;
+         } else if (s_vendorFunctions->version <= 14) {
+             int numStrings = responseLen / sizeof(char *);
++            /* Samsung returns 7 strings: the 6 standard ones and an operator-specific one */
++            if (numStrings == 7) numStrings = 6;
+             if ((numStrings != 6) && (numStrings != 11)) {
+                 RLOGE("getDataRegistrationStateResponse Invalid response: NULL");
+                 if (e == RIL_E_SUCCESS) responseInfo.error = RadioError::INVALID_RESPONSE;
+@@ -3918,6 +3980,8 @@ int radio::getDataRegistrationStateResponse(int slotId,
+                 char **resp = (char **) response;
+                 dataRegResponse.regState = (RegState) ATOI_NULL_HANDLED_DEF(resp[0], 4);
+                 dataRegResponse.rat =  ATOI_NULL_HANDLED_DEF(resp[3], 0);
++                /* as the 14.1 RIL class did: some networks report 102, which means EDGE */
++                if (dataRegResponse.rat == 102) dataRegResponse.rat = RADIO_TECH_EDGE;
+                 dataRegResponse.reasonDataDenied =  ATOI_NULL_HANDLED(resp[4]);
+                 dataRegResponse.maxDataCalls =  ATOI_NULL_HANDLED_DEF(resp[5], 1);
+                 fillCellIdentityFromDataRegStateResponseString(dataRegResponse.cellIdentity,
+@@ -7118,7 +7182,21 @@ void convertRilSignalStrengthToHalV8(void *response, size_t responseLen,
+ 
+ void convertRilSignalStrengthToHalV10(void *response, size_t responseLen,
+         SignalStrength& signalStrength) {
+-    RIL_SignalStrength_v10 *rilSignalStrength = (RIL_SignalStrength_v10 *) response;
++    /* Samsung packs extra data above the low byte of some fields; work on a copy */
++    RIL_SignalStrength_v10 samsungSignal = *(RIL_SignalStrength_v10 *) response;
++    RIL_SignalStrength_v10 *rilSignalStrength = &samsungSignal;
++    samsungSignal.GW_SignalStrength.signalStrength &= 0xff;
++    samsungSignal.GW_SignalStrength.bitErrorRate &= 0xff;
++    int lteSignal = samsungSignal.LTE_SignalStrength.signalStrength;
++    if ((lteSignal & 0xff) == 255 || lteSignal == 99) {
++        samsungSignal.LTE_SignalStrength.signalStrength = 99;
++        samsungSignal.LTE_SignalStrength.rsrp = INT_MAX;
++        samsungSignal.LTE_SignalStrength.rsrq = INT_MAX;
++        samsungSignal.LTE_SignalStrength.rssnr = INT_MAX;
++        samsungSignal.LTE_SignalStrength.cqi = INT_MAX;
++    } else {
++        samsungSignal.LTE_SignalStrength.signalStrength &= 0xff;
++    }
+ 
+     // Fixup LTE for backwards compatibility
+     // signalStrength: -1 -> 99
+-- 
+2.17.1
+

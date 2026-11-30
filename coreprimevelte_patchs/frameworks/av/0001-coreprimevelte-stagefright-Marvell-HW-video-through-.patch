@@ -1,7 +1,7 @@
-From a71ab86d10a4fb82f0ebffa2b97e99c99dc26e7b Mon Sep 17 00:00:00 2001
+From 6a2b0f0afc69d0207d430822f65164e2a194d5e0 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Wed, 11 Nov 2026 19:37:07 +0100
-Subject: [PATCH 1/4] coreprimevelte: stagefright: Marvell HW video through
+Subject: [PATCH 1/6] coreprimevelte: stagefright: Marvell HW video through
  SoftwareRenderer, NV12 and 2D-engine copies
 
 Change-Id: If597fc1d779d836f8c4fd021458991e6932c6af9

@@ -1,7 +1,7 @@
-From 8182fd665f4827fdb49593eeb7472cd40193b984 Mon Sep 17 00:00:00 2001
+From 901eb2bd6e54fdf03a9260c2db965d337ae74923 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Thu, 12 Nov 2026 18:01:01 +0100
-Subject: [PATCH] coreprimevelte: libril: Samsung card status layout and
+Subject: [PATCH 1/2] coreprimevelte: libril: Samsung card status layout and
  out-of-range app indexes
 
 Change-Id: I005eb5dea1d5da0ef56acce890ac6d7007e55a9e

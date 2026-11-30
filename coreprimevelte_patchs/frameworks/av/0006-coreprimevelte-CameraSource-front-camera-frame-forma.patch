@@ -1,0 +1,31 @@
+From 3693b642c452b7b6fb289a08be7e5662a2d741ed Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Mon, 30 Nov 2026 01:33:12 +0100
+Subject: [PATCH 6/6] coreprimevelte: CameraSource: front camera frame format
+
+The stock front camera names planar YUV yuv420p-i420.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ic5e386151e091351c315e6a5e7e812292fd2bf8a
+---
+ media/libstagefright/CameraSource.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/media/libstagefright/CameraSource.cpp b/media/libstagefright/CameraSource.cpp
+index 3bca728..0bb2d7d 100644
+--- a/media/libstagefright/CameraSource.cpp
++++ b/media/libstagefright/CameraSource.cpp
+@@ -134,7 +134,9 @@ static int32_t getColorFormat(const char* colorFormat) {
+         return -1;
+     }
+ 
+-    if (!strcmp(colorFormat, CameraParameters::PIXEL_FORMAT_YUV420P)) {
++    // "yuv420p-i420": pxa1908 front camera
++    if (!strcmp(colorFormat, CameraParameters::PIXEL_FORMAT_YUV420P)
++            || !strcmp(colorFormat, "yuv420p-i420")) {
+        return OMX_COLOR_FormatYUV420Planar;
+     }
+ 
+-- 
+2.17.1
+

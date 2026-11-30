@@ -1,0 +1,289 @@
+From 4a5b1a4afac17f9ad8fd841be963099f2454fdfa Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Mon, 30 Nov 2026 01:33:12 +0100
+Subject: [PATCH 5/6] coreprimevelte: OMXNodeInstance: surface input for the
+ Marvell HW encoder
+
+The Lollipop encoder cannot take graphic buffer metadata. Keep normal buffers on its input port and convert every frame to NV12 (screen recording).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ie179bf063b73ef57cebfc6c1b9ab63a2e163ae42
+---
+ media/libstagefright/omx/Android.bp           |   5 +-
+ media/libstagefright/omx/OMXNodeInstance.cpp  | 169 +++++++++++++++++-
+ .../media/stagefright/omx/OMXNodeInstance.h   |   7 +
+ 3 files changed, 177 insertions(+), 4 deletions(-)
+
+diff --git a/media/libstagefright/omx/Android.bp b/media/libstagefright/omx/Android.bp
+index 5e55f61..f1fc8c0 100644
+--- a/media/libstagefright/omx/Android.bp
++++ b/media/libstagefright/omx/Android.bp
+@@ -65,7 +65,10 @@ cc_library_shared {
+         "libutils",
+     ],
+ 
+-    static_libs: ["libmrvl_gcucopy"],
++    static_libs: [
++        "libmrvl_gcucopy",
++        "libyuv_static",
++    ],
+ 
+     cflags: [
+         "-Werror",
+diff --git a/media/libstagefright/omx/OMXNodeInstance.cpp b/media/libstagefright/omx/OMXNodeInstance.cpp
+index 49d288e..eb7591a 100644
+--- a/media/libstagefright/omx/OMXNodeInstance.cpp
++++ b/media/libstagefright/omx/OMXNodeInstance.cpp
+@@ -32,6 +32,7 @@
+ 
+ #include <binder/IMemory.h>
+ #include <MrvlGcuCopy.h>
++#include <libyuv.h>
+ #include <cutils/properties.h>
+ #include <gui/BufferQueue.h>
+ #include <media/hardware/HardwareAPI.h>
+@@ -366,6 +367,7 @@ OMXNodeInstance::OMXNodeInstance(
+       mSailed(false),
+       mQueriedProhibitedExtensions(false),
+       mQuirks(0),
++      mMrvlConvertInput(false),
+       mMrvlGpuCopyOutput(false),
+       mMrvlGcu(NULL),
+       mBufferIDCount(0),
+@@ -618,9 +620,16 @@ bool OMXNodeInstance::isProhibitedIndex_l(OMX_INDEXTYPE index) {
+ }
+ 
+ status_t OMXNodeInstance::getParameter(
+-        OMX_INDEXTYPE index, void *params, size_t /* size */) {
++        OMX_INDEXTYPE index, void *params, size_t size) {
+     Mutex::Autolock autoLock(mLock);
+ 
++    // pxa1908: the CPU reads the surface input frames.
++    if (mMrvlConvertInput && (OMX_U32)index == (OMX_U32)OMX_IndexParamConsumerUsageBits
++            && params != NULL && size >= sizeof(OMX_U32)) {
++        *(OMX_U32 *)params = GRALLOC_USAGE_SW_READ_OFTEN;
++        return OK;
++    }
++
+     if (isProhibitedIndex_l(index)) {
+         android_errorWriteLog(0x534e4554, "29422020");
+         return BAD_INDEX;
+@@ -935,6 +944,18 @@ status_t OMXNodeInstance::storeMetaDataInBuffers_l(
+         return BAD_VALUE;
+     }
+ 
++    if (portIndex == kPortIndexInput) {
++        bool convert = enable && type == NULL && mName != NULL
++                && strstr(mName, "MARVELL.HW.") != NULL && strstr(mName, "ENCODER") != NULL;
++        if (convert) {
++            // Not passed to the component: its input port keeps normal buffers.
++            mMrvlConvertInput = true;
++            mMetadataType[portIndex] = kMetadataBufferTypeGrallocSource;
++            return OK;
++        }
++        mMrvlConvertInput = false;
++    }
++
+     OMX_INDEXTYPE index;
+     OMX_STRING name = const_cast<OMX_STRING>(
+             "OMX.google.android.index.storeMetaDataInBuffers");
+@@ -1185,8 +1206,18 @@ status_t OMXNodeInstance::useBuffer_l(
+         paramsPointer = nullptr;
+     }
+ 
++    bool convertInput = portIndex == kPortIndexInput && mMrvlConvertInput;
+     OMX_U32 allottedSize;
+-    if (isMetadata) {
++    if (convertInput) {
++        OMX_PARAM_PORTDEFINITIONTYPE def;
++        InitOMXParams(&def);
++        def.nPortIndex = portIndex;
++        OMX_ERRORTYPE derr = OMX_GetParameter(mHandle, OMX_IndexParamPortDefinition, &def);
++        if (derr != OMX_ErrorNone) {
++            return StatusFromOMXError(derr);
++        }
++        allottedSize = def.nBufferSize;
++    } else if (isMetadata) {
+         if (mMetadataType[portIndex] == kMetadataBufferTypeGrallocSource) {
+             allottedSize = sizeof(VideoGrallocMetadata);
+         } else if (mMetadataType[portIndex] == kMetadataBufferTypeANWBuffer) {
+@@ -1215,7 +1246,7 @@ status_t OMXNodeInstance::useBuffer_l(
+             : kRequiresAllocateBufferOnOutputPorts;
+ 
+     // we use useBuffer for output metadata regardless of quirks
+-    if (!isOutputGraphicMetadata && (mQuirks & requiresAllocateBufferBit)) {
++    if (convertInput || (!isOutputGraphicMetadata && (mQuirks & requiresAllocateBufferBit))) {
+         // metadata buffers are not connected cross process; only copy if not meta.
+         buffer_meta = new BufferMeta(
+                     params, hParams, portIndex, !isMetadata /* copy */, NULL /* data */);
+@@ -1564,10 +1595,119 @@ status_t OMXNodeInstance::setInputSurface(
+         return BAD_VALUE;
+     }
+ 
++    if (mMrvlConvertInput) {
++        err = mrvlSetInputFormat_l();
++        if (err != OK) {
++            return err;
++        }
++    }
++
+     setBufferSource(bufferSource);
+     return OK;
+ }
+ 
++// pxa1908: opaque input becomes NV12 for the component.
++status_t OMXNodeInstance::mrvlSetInputFormat_l() {
++    OMX_PARAM_PORTDEFINITIONTYPE def;
++    InitOMXParams(&def);
++    def.nPortIndex = kPortIndexInput;
++    OMX_ERRORTYPE err = OMX_GetParameter(mHandle, OMX_IndexParamPortDefinition, &def);
++    if (err == OMX_ErrorNone) {
++        def.format.video.eColorFormat = OMX_COLOR_FormatYUV420SemiPlanar;
++        err = OMX_SetParameter(mHandle, OMX_IndexParamPortDefinition, &def);
++    }
++    if (err != OMX_ErrorNone) {
++        ALOGE("[%s] cannot set NV12 input: %#x", mName, err);
++        return StatusFromOMXError(err);
++    }
++    return OK;
++}
++
++status_t OMXNodeInstance::mrvlFillInput_l(
++        OMX_BUFFERHEADERTYPE *header, const sp<GraphicBuffer> &graphicBuffer) {
++    OMX_PARAM_PORTDEFINITIONTYPE def;
++    InitOMXParams(&def);
++    def.nPortIndex = kPortIndexInput;
++    OMX_ERRORTYPE oerr = OMX_GetParameter(mHandle, OMX_IndexParamPortDefinition, &def);
++    if (oerr != OMX_ErrorNone) {
++        return StatusFromOMXError(oerr);
++    }
++    int32_t width = def.format.video.nFrameWidth;
++    int32_t height = def.format.video.nFrameHeight;
++    int32_t stride = def.format.video.nStride;
++    int32_t slice = def.format.video.nSliceHeight;
++    if (stride < width) stride = width;
++    if (slice < height) slice = height;
++    size_t size = (size_t)stride * slice * 3 / 2;
++    if (width <= 0 || height <= 0 || header->nAllocLen < size) {
++        ALOGE("[%s] input buffer too small: %u < %zu", mName, (unsigned)header->nAllocLen, size);
++        return BAD_VALUE;
++    }
++
++    // The source may be smaller than the encoded picture; chroma needs even sizes.
++    int32_t w = graphicBuffer->getWidth();
++    int32_t h = graphicBuffer->getHeight();
++    if (w > width) w = width;
++    if (h > height) h = height;
++    w &= ~1;
++    h &= ~1;
++    uint8_t *dstY = header->pBuffer;
++    uint8_t *dstUV = dstY + (size_t)stride * slice;
++
++    void *bits = NULL;
++    status_t err = graphicBuffer->lock(GRALLOC_USAGE_SW_READ_OFTEN, &bits);
++    if (err != OK || bits == NULL) {
++        ALOGE("[%s] cannot lock the input frame: %d", mName, err);
++        return err != OK ? err : UNKNOWN_ERROR;
++    }
++    const uint8_t *src = (const uint8_t *)bits;
++    int32_t srcStride = graphicBuffer->getStride();
++    switch ((int)graphicBuffer->getPixelFormat()) {
++        case HAL_PIXEL_FORMAT_RGBA_8888:
++        case HAL_PIXEL_FORMAT_RGBX_8888: {
++            // The frame is uncached and the conversion reads every row twice (luma, chroma):
++            // copy strips into cached memory first.
++            const int32_t kRows = 16;
++            size_t rowBytes = (size_t)w * 4;
++            size_t chroma = (size_t)(w / 2) * (kRows / 2);
++            mMrvlScratch.resize(rowBytes * kRows + chroma * 2);
++            uint8_t *strip = mMrvlScratch.data();
++            uint8_t *u = strip + rowBytes * kRows;
++            uint8_t *v = u + chroma;
++            for (int32_t y = 0; y < h; y += kRows) {
++                int32_t rows = h - y < kRows ? h - y : kRows;
++                for (int32_t i = 0; i < rows; ++i) {
++                    memcpy(strip + rowBytes * i, src + (size_t)srcStride * 4 * (y + i), rowBytes);
++                }
++                libyuv::ABGRToI420(strip, rowBytes, dstY + (size_t)stride * y, stride,
++                        u, w / 2, v, w / 2, w, rows);
++                libyuv::MergeUVPlane(u, w / 2, v, w / 2, dstUV + (size_t)stride * (y / 2), stride,
++                        w / 2, rows / 2);
++            }
++            break;
++        }
++        case HAL_PIXEL_FORMAT_BGRA_8888:
++            libyuv::ARGBToNV12(src, srcStride * 4, dstY, stride, dstUV, stride, w, h);
++            break;
++        case 0x2A: {  // HAL_PIXEL_FORMAT_YCbCr_420_SP_MRVL, see SoftwareRenderer
++            const uint8_t *srcUV = src + srcStride * ((graphicBuffer->getHeight() + 3) & ~3);
++            libyuv::CopyPlane(src, srcStride, dstY, stride, w, h);
++            libyuv::CopyPlane(srcUV, srcStride, dstUV, stride, w, h / 2);
++            break;
++        }
++        default:
++            ALOGE("[%s] unsupported input frame format %#x", mName,
++                    (int)graphicBuffer->getPixelFormat());
++            err = INVALID_OPERATION;
++            break;
++    }
++    graphicBuffer->unlock();
++    if (err == OK) {
++        header->nFilledLen = size;
++    }
++    return err;
++}
++
+ status_t OMXNodeInstance::allocateSecureBuffer(
+         OMX_U32 portIndex, size_t size, IOMX::buffer_id *buffer,
+         void **buffer_data, sp<NativeHandle> *native_handle) {
+@@ -1899,6 +2039,29 @@ status_t OMXNodeInstance::emptyGraphicBuffer_l(
+         return BAD_VALUE;
+     }
+ 
++    if (mMrvlConvertInput) {
++        header->nOffset = 0;
++        header->nFilledLen = 0;
++        if (graphicBuffer != NULL) {
++            status_t ferr = OK;
++            if (fenceFd >= 0) {
++                sp<Fence> fence = new Fence(fenceFd);  // owns and closes the descriptor
++                ferr = fence->wait(IOMX::kFenceTimeoutMs);
++                fenceFd = -1;
++            }
++            if (ferr == OK) {
++                ferr = mrvlFillInput_l(header, graphicBuffer);
++            }
++            if (ferr != OK) {
++                CLOG_ERROR(emptyGraphicBuffer, ferr, FULL_BUFFER(
++                        (intptr_t)header->pBuffer, header, fenceFd));
++                return ferr;
++            }
++        }
++        return emptyBuffer_l(header, flags, getCodecTimestamp(timestamp),
++                (intptr_t)header->pBuffer, fenceFd);
++    }
++
+     status_t err = updateGraphicBufferInMeta_l(
+             kPortIndexInput, graphicBuffer, buffer, header);
+     if (err != OK) {
+diff --git a/media/libstagefright/omx/include/media/stagefright/omx/OMXNodeInstance.h b/media/libstagefright/omx/include/media/stagefright/omx/OMXNodeInstance.h
+index 8b0f063..4d8b5c6 100644
+--- a/media/libstagefright/omx/include/media/stagefright/omx/OMXNodeInstance.h
++++ b/media/libstagefright/omx/include/media/stagefright/omx/OMXNodeInstance.h
+@@ -137,6 +137,13 @@ private:
+     uint32_t mQuirks;
+ 
+     // pxa1908: copy Marvell HW decoder output with the 2D engine (kMrvlIndexGpuCopyOutput)
++    // pxa1908: the Lollipop Marvell HW encoder cannot take graphic buffer metadata. Its input
++    // port then keeps normal buffers and emptyGraphicBuffer_l() converts every frame to NV12.
++    bool mMrvlConvertInput;
++    std::vector<uint8_t> mMrvlScratch;
++    status_t mrvlSetInputFormat_l();
++    status_t mrvlFillInput_l(OMX_BUFFERHEADERTYPE *header, const sp<GraphicBuffer> &graphicBuffer);
++
+     bool mMrvlGpuCopyOutput;
+     MrvlGcuCopy *mMrvlGcu;
+ 
+-- 
+2.17.1
+
