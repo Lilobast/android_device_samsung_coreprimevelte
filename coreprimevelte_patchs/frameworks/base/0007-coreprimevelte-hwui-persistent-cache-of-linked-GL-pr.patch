@@ -1,0 +1,427 @@
+From 0209742f9494e9c05a9e665bd95a2ff6ffba54f2 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Tue, 1 Dec 2026 02:27:02 +0100
+Subject: [PATCH 7/7] coreprimevelte: hwui: persistent cache of linked GL
+ programs (debug.hwui.program_cache)
+
+The Vivante compiler needs 10 ms per shader and does not use EGL_ANDROID_blob_cache: about 100 ms in the first frame of every app.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ie390fa15708e01b576dbbf7a214ed5f1cdff801b
+---
+ core/jni/android_view_ThreadedRenderer.cpp |   3 +
+ libs/hwui/Android.bp                       |   1 +
+ libs/hwui/Program.cpp                      |  31 ++-
+ libs/hwui/ProgramBinaryCache.cpp           | 222 +++++++++++++++++++++
+ libs/hwui/ProgramBinaryCache.h             |  73 +++++++
+ 5 files changed, 326 insertions(+), 4 deletions(-)
+ create mode 100644 libs/hwui/ProgramBinaryCache.cpp
+ create mode 100644 libs/hwui/ProgramBinaryCache.h
+
+diff --git a/core/jni/android_view_ThreadedRenderer.cpp b/core/jni/android_view_ThreadedRenderer.cpp
+index 165316ca..7493e0d1 100644
+--- a/core/jni/android_view_ThreadedRenderer.cpp
++++ b/core/jni/android_view_ThreadedRenderer.cpp
+@@ -50,6 +50,7 @@
+ #include <FrameInfo.h>
+ #include <FrameMetricsObserver.h>
+ #include <IContextFactory.h>
++#include <ProgramBinaryCache.h>
+ #include <Properties.h>
+ #include <PropertyValuesAnimatorSet.h>
+ #include <RenderNode.h>
+@@ -1104,6 +1105,8 @@ static void android_view_ThreadedRenderer_setupShadersDiskCache(JNIEnv* env, job
+         jstring diskCachePath, jstring skiaDiskCachePath) {
+     const char* cacheArray = env->GetStringUTFChars(diskCachePath, NULL);
+     android::egl_set_cache_filename(cacheArray);
++    uirenderer::ProgramBinaryCache::get().setFilename(
++            (std::string(cacheArray) + ".programs").c_str());
+     env->ReleaseStringUTFChars(diskCachePath, cacheArray);
+ 
+     const char* skiaCacheArray = env->GetStringUTFChars(skiaDiskCachePath, NULL);
+diff --git a/libs/hwui/Android.bp b/libs/hwui/Android.bp
+index cb260b5b..e0b39947 100644
+--- a/libs/hwui/Android.bp
++++ b/libs/hwui/Android.bp
+@@ -246,6 +246,7 @@ cc_defaults {
+         "ProfileDataContainer.cpp",
+         "ProfileRenderer.cpp",
+         "Program.cpp",
++        "ProgramBinaryCache.cpp",
+         "ProgramCache.cpp",
+         "Properties.cpp",
+         "PropertyValuesAnimatorSet.cpp",
+diff --git a/libs/hwui/Program.cpp b/libs/hwui/Program.cpp
+index 052798b9..94871a92 100644
+--- a/libs/hwui/Program.cpp
++++ b/libs/hwui/Program.cpp
+@@ -17,6 +17,7 @@
+ #include <utils/Trace.h>
+ 
+ #include "Program.h"
++#include "ProgramBinaryCache.h"
+ #include "Vertex.h"
+ 
+ namespace android {
+@@ -31,6 +32,25 @@ Program::Program(const ProgramDescription& description, const char* vertex, cons
+     mHasColorUniform = false;
+     mHasSampler = false;
+     mUse = false;
++    mVertexShader = 0;
++    mFragmentShader = 0;
++
++    const uint64_t cacheKey = ProgramBinaryCache::key(vertex, fragment);
++    mProgramId = ProgramBinaryCache::get().load(cacheKey);
++    if (mProgramId) {
++        // The binary was linked with these bindings.
++        mAttributes.add("position", kBindingPosition);
++        if (description.hasTexture || description.hasExternalTexture) {
++            mAttributes.add("texCoords", kBindingTexCoords);
++            texCoords = kBindingTexCoords;
++        } else {
++            texCoords = -1;
++        }
++        mInitialized = true;
++        transform = addUniform("transform");
++        projection = addUniform("projection");
++        return;
++    }
+ 
+     // No need to cache compiled shaders, rely instead on Android's
+     // persistent shaders cache
+@@ -67,6 +87,7 @@ Program::Program(const ProgramDescription& description, const char* vertex, cons
+                 LOG_ALWAYS_FATAL("Error while linking shaders");
+             } else {
+                 mInitialized = true;
++                ProgramBinaryCache::get().store(cacheKey, mProgramId);
+             }
+         } else {
+             glDeleteShader(mVertexShader);
+@@ -84,11 +105,13 @@ Program::~Program() {
+         // This would ideally happen after linking the program
+         // but Tegra drivers, especially when perfhud is enabled,
+         // sometimes crash if we do so
+-        glDetachShader(mProgramId, mVertexShader);
+-        glDetachShader(mProgramId, mFragmentShader);
++        if (mVertexShader) {
++            glDetachShader(mProgramId, mVertexShader);
++            glDetachShader(mProgramId, mFragmentShader);
+ 
+-        glDeleteShader(mVertexShader);
+-        glDeleteShader(mFragmentShader);
++            glDeleteShader(mVertexShader);
++            glDeleteShader(mFragmentShader);
++        }
+ 
+         glDeleteProgram(mProgramId);
+     }
+diff --git a/libs/hwui/ProgramBinaryCache.cpp b/libs/hwui/ProgramBinaryCache.cpp
+new file mode 100644
+index 00000000..446b08c9
+--- /dev/null
++++ b/libs/hwui/ProgramBinaryCache.cpp
+@@ -0,0 +1,222 @@
++/*
++ * Copyright (C) 2026 The coreprimevelte LineageOS port
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "ProgramBinaryCache.h"
++
++#include <EGL/egl.h>
++#include <GLES2/gl2ext.h>
++
++#include <cutils/properties.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <log/log.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <utils/Trace.h>
++
++namespace android {
++namespace uirenderer {
++
++static const uint32_t kFileMagic = 0x31435048;   // HPC1
++static const uint32_t kEntryMagic = 0x31455048;  // HPE1
++static const size_t kMaxFileSize = 1024 * 1024;
++static const size_t kMaxEntrySize = 128 * 1024;
++
++struct FileHeader {
++    uint32_t magic;
++    uint32_t reserved;
++    uint64_t version;
++};
++
++struct EntryHeader {
++    uint32_t magic;
++    uint32_t format;
++    uint64_t key;
++    uint64_t hash;
++    uint32_t length;
++    uint32_t reserved;
++};
++
++static const uint64_t kHashStart = 0xcbf29ce484222325ULL;
++
++static uint64_t fnv(const void* data, size_t size, uint64_t hash = kHashStart) {
++    const uint8_t* p = static_cast<const uint8_t*>(data);
++    for (size_t i = 0; i < size; i++) {
++        hash ^= p[i];
++        hash *= 0x100000001b3ULL;
++    }
++    return hash;
++}
++
++static uint64_t fnvString(const char* s, uint64_t hash) {
++    return s ? fnv(s, strlen(s) + 1, hash) : hash;
++}
++
++// The binaries are only valid for this driver.
++static uint64_t driverVersion() {
++    uint64_t hash = kHashStart;
++    hash = fnvString(reinterpret_cast<const char*>(glGetString(GL_VENDOR)), hash);
++    hash = fnvString(reinterpret_cast<const char*>(glGetString(GL_RENDERER)), hash);
++    hash = fnvString(reinterpret_cast<const char*>(glGetString(GL_VERSION)), hash);
++    char build[PROPERTY_VALUE_MAX];
++    property_get("ro.build.date.utc", build, "");
++    return fnvString(build, hash);
++}
++
++static PFNGLGETPROGRAMBINARYOESPROC getProgramBinary;
++static PFNGLPROGRAMBINARYOESPROC programBinary;
++
++ProgramBinaryCache& ProgramBinaryCache::get() {
++    static ProgramBinaryCache* sCache = new ProgramBinaryCache();
++    return *sCache;
++}
++
++void ProgramBinaryCache::setFilename(const char* filename) {
++    std::lock_guard<std::mutex> lock(mLock);
++    if (!mPrepared) mFilename = filename;
++}
++
++uint64_t ProgramBinaryCache::key(const char* vertex, const char* fragment) {
++    return fnvString(fragment, fnvString(vertex, kHashStart));
++}
++
++// lock held
++bool ProgramBinaryCache::prepare() {
++    if (mPrepared) return mUsable;
++    if (mFilename.empty()) return false;
++    mPrepared = true;
++    if (!property_get_bool("debug.hwui.program_cache", false)) return false;
++
++    const char* extensions = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
++    if (!extensions || !strstr(extensions, "GL_OES_get_program_binary")) return false;
++    getProgramBinary = reinterpret_cast<PFNGLGETPROGRAMBINARYOESPROC>(
++            eglGetProcAddress("glGetProgramBinaryOES"));
++    programBinary = reinterpret_cast<PFNGLPROGRAMBINARYOESPROC>(
++            eglGetProcAddress("glProgramBinaryOES"));
++    if (!getProgramBinary || !programBinary) return false;
++
++    ATRACE_NAME("ProgramBinaryCache load");
++    const uint64_t version = driverVersion();
++    int fd = TEMP_FAILURE_RETRY(open(mFilename.c_str(), O_RDONLY | O_CLOEXEC));
++    if (fd >= 0) {
++        struct stat st;
++        std::vector<uint8_t> file;
++        if (!fstat(fd, &st) && st.st_size >= (off_t)sizeof(FileHeader) &&
++            st.st_size <= (off_t)kMaxFileSize) {
++            file.resize(st.st_size);
++            if (TEMP_FAILURE_RETRY(read(fd, file.data(), file.size())) != (ssize_t)file.size())
++                file.clear();
++        }
++        close(fd);
++
++        FileHeader header;
++        if (file.size() >= sizeof(header)) {
++            memcpy(&header, file.data(), sizeof(header));
++            if (header.magic == kFileMagic && header.version == version) {
++                size_t pos = sizeof(header);
++                while (file.size() - pos >= sizeof(EntryHeader)) {
++                    EntryHeader entry;
++                    memcpy(&entry, file.data() + pos, sizeof(entry));
++                    if (entry.magic != kEntryMagic || entry.length > kMaxEntrySize ||
++                        entry.length > file.size() - pos - sizeof(entry))
++                        break;
++                    const uint8_t* data = file.data() + pos + sizeof(entry);
++                    if (fnv(data, entry.length) != entry.hash) break;
++                    pos += sizeof(entry) + entry.length;
++                    Entry& e = mEntries[entry.key];
++                    e.format = entry.format;
++                    e.data.assign(data, data + entry.length);
++                }
++                if (pos == file.size()) mFileSize = file.size();
++            }
++        }
++    }
++    if (!mFileSize) {
++        // missing, of another build or damaged: start again
++        mEntries.clear();
++        unlink(mFilename.c_str());
++        fd = TEMP_FAILURE_RETRY(
++                open(mFilename.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
++        if (fd < 0) return false;
++        FileHeader header = {kFileMagic, 0, version};
++        if (TEMP_FAILURE_RETRY(write(fd, &header, sizeof(header))) == (ssize_t)sizeof(header))
++            mFileSize = sizeof(header);
++        close(fd);
++        if (!mFileSize) return false;
++    }
++    mUsable = true;
++    return true;
++}
++
++GLuint ProgramBinaryCache::load(uint64_t key) {
++    std::lock_guard<std::mutex> lock(mLock);
++    if (!prepare()) return 0;
++    auto it = mEntries.find(key);
++    if (it == mEntries.end()) return 0;
++
++    ATRACE_NAME("ProgramBinaryCache program");
++    GLuint program = glCreateProgram();
++    programBinary(program, it->second.format, it->second.data.data(), it->second.data.size());
++    GLint status = GL_FALSE;
++    if (glGetError() == GL_NO_ERROR) glGetProgramiv(program, GL_LINK_STATUS, &status);
++    if (status != GL_TRUE) {
++        ALOGW("cached program refused by the driver");
++        glDeleteProgram(program);
++        while (glGetError() != GL_NO_ERROR) {
++        }
++        mEntries.erase(it);
++        return 0;
++    }
++    return program;
++}
++
++void ProgramBinaryCache::store(uint64_t key, GLuint program) {
++    std::lock_guard<std::mutex> lock(mLock);
++    if (!prepare()) return;
++
++    ATRACE_NAME("ProgramBinaryCache store");
++    GLint length = 0;
++    glGetProgramiv(program, GL_PROGRAM_BINARY_LENGTH_OES, &length);
++    if (length > 0 && length <= (GLint)kMaxEntrySize &&
++        mFileSize + sizeof(EntryHeader) + length <= kMaxFileSize) {
++        std::vector<uint8_t> buffer(sizeof(EntryHeader) + length);
++        GLenum format = 0;
++        GLsizei size = 0;
++        getProgramBinary(program, length, &size, &format, buffer.data() + sizeof(EntryHeader));
++        if (glGetError() == GL_NO_ERROR && size > 0 && size <= length) {
++            EntryHeader entry = {kEntryMagic, format, key,
++                                 fnv(buffer.data() + sizeof(EntryHeader), size), (uint32_t)size, 0};
++            memcpy(buffer.data(), &entry, sizeof(entry));
++            buffer.resize(sizeof(entry) + size);
++            // one write: processes of the same app may append to the same file
++            int fd = TEMP_FAILURE_RETRY(
++                    open(mFilename.c_str(), O_WRONLY | O_APPEND | O_CLOEXEC));
++            if (fd >= 0) {
++                if (TEMP_FAILURE_RETRY(write(fd, buffer.data(), buffer.size())) !=
++                    (ssize_t)buffer.size())
++                    ALOGW("cannot write %s: %s", mFilename.c_str(), strerror(errno));
++                close(fd);
++            }
++            mFileSize += buffer.size();
++        }
++    }
++    while (glGetError() != GL_NO_ERROR) {
++    }
++}
++
++};  // namespace uirenderer
++};  // namespace android
+diff --git a/libs/hwui/ProgramBinaryCache.h b/libs/hwui/ProgramBinaryCache.h
+new file mode 100644
+index 00000000..7e9a75ef
+--- /dev/null
++++ b/libs/hwui/ProgramBinaryCache.h
+@@ -0,0 +1,73 @@
++/*
++ * Copyright (C) 2026 The coreprimevelte LineageOS port
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#ifndef ANDROID_HWUI_PROGRAM_BINARY_CACHE_H
++#define ANDROID_HWUI_PROGRAM_BINARY_CACHE_H
++
++#include <GLES2/gl2.h>
++#include <cutils/compiler.h>
++
++#include <stdint.h>
++#include <mutex>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++namespace android {
++namespace uirenderer {
++
++/**
++ * Persistent cache of linked GL programs (GL_OES_get_program_binary), for drivers which do not use
++ * EGL_ANDROID_blob_cache: the Vivante compiler of the PXA1908 needs 10 ms per shader, about 100 ms
++ * in the first frame of an app. Enabled with debug.hwui.program_cache=true.
++ *
++ * One file per app, in its code cache directory. Entries are only appended.
++ */
++class ANDROID_API ProgramBinaryCache {
++public:
++    static ProgramBinaryCache& get();
++
++    /** Called once per process, before the first frame. */
++    void setFilename(const char* filename);
++
++    /** Creates a program from the cache; returns 0 if there is none. GL thread only. */
++    GLuint load(uint64_t key);
++
++    /** Adds a linked program. GL thread only. */
++    void store(uint64_t key, GLuint program);
++
++    static uint64_t key(const char* vertex, const char* fragment);
++
++private:
++    struct Entry {
++        GLenum format;
++        std::vector<uint8_t> data;
++    };
++
++    bool prepare();
++
++    std::mutex mLock;
++    std::string mFilename;
++    bool mPrepared = false;
++    bool mUsable = false;
++    size_t mFileSize = 0;
++    std::unordered_map<uint64_t, Entry> mEntries;
++};
++
++};  // namespace uirenderer
++};  // namespace android
++
++#endif  // ANDROID_HWUI_PROGRAM_BINARY_CACHE_H
+-- 
+2.17.1
+

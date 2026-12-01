@@ -1,7 +1,7 @@
 From 3f27193e1dbefc55c74e12b3ea56ed00a7b50a59 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Thu, 12 Nov 2026 02:19:31 +0100
-Subject: [PATCH 4/6] Revert "coreprimevelte: hwui: optional CPU upload of
+Subject: [PATCH 4/7] Revert "coreprimevelte: hwui: optional CPU upload of
  hardware bitmaps (ro.hwui.hw_bitmap_cpu_upload)"
 
 This reverts commit 3ae7c5943f226b323c63c513b44daea2978575be.
