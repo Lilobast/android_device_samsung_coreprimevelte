@@ -1,0 +1,100 @@
+From 12ecdc6932b9e69fd85425dd764e210c2c381848 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 2 Dec 2026 00:39:23 +0100
+Subject: [PATCH 7/7] coreprimevelte: SurfaceFlinger: commit synchronous
+ transactions without waiting for the vsync
+
+Opening the notification shade resizes its window and waited 12 ms for that. Commit such a transaction at once (debug.sf.early_sync); it is shown with the next composition as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I11a7a7be24afe89316623f6873940ef82179c4f9
+---
+ services/surfaceflinger/SurfaceFlinger.cpp | 28 ++++++++++++++++++++++
+ services/surfaceflinger/SurfaceFlinger.h   |  4 ++++
+ 2 files changed, 32 insertions(+)
+
+diff --git a/services/surfaceflinger/SurfaceFlinger.cpp b/services/surfaceflinger/SurfaceFlinger.cpp
+index ebd96a1..4c4e8ce 100644
+--- a/services/surfaceflinger/SurfaceFlinger.cpp
++++ b/services/surfaceflinger/SurfaceFlinger.cpp
+@@ -361,6 +361,9 @@ SurfaceFlinger::SurfaceFlinger() : SurfaceFlinger(SkipInitialization) {
+     // vsync, instead of being left for the one after (0: not at all).
+     mLatchMarginNs = property_get_int32("debug.sf.latch_margin_ns", 0);
+ 
++    // Do not let a synchronous transaction wait for the vsync
++    mEarlySyncTransactions = property_get_bool("debug.sf.early_sync", false);
++
+     property_get("debug.sf.early_phase_offset_ns", value, "-1");
+     const int earlySfOffsetNs = atoi(value);
+ 
+@@ -1586,6 +1589,8 @@ void SurfaceFlinger::onMessageReceived(int32_t what) {
+             bool refreshNeeded = handleMessageTransaction();
+             refreshNeeded |= handleMessageInvalidate();
+             refreshNeeded |= mRepaintEverything;
++            refreshNeeded |= mEarlyTransactionCommitted;
++            mEarlyTransactionCommitted = false;
+             if (refreshNeeded && CC_LIKELY(mBootStage != BootStage::BOOTLOADER)) {
+                 // Signal a refresh if a transaction modified the window state,
+                 // a new buffer was latched, or if HWC has requested a full
+@@ -1601,6 +1606,26 @@ void SurfaceFlinger::onMessageReceived(int32_t what) {
+     }
+ }
+ 
++/*
++ * Commits a synchronous transaction now, for the caller which waits for it (a resize of a window, at
++ * the start of an animation). It becomes visible with the next composition, as before.
++ */
++void SurfaceFlinger::handleSyncTransaction() {
++    ATRACE_CALL();
++    {
++        Mutex::Autolock lock(mStateLock);
++        // window animations are paced by the commits
++        if (!mTransactionPending || mAnimTransactionPending) return;
++    }
++    // between the latch and the composition of a frame
++    if (mRefreshPending) return;
++
++    if (handleMessageTransaction()) {
++        mEarlyTransactionCommitted = true;
++        signalLayerUpdate();
++    }
++}
++
+ bool SurfaceFlinger::handleMessageTransaction() {
+     uint32_t transactionFlags = peekTransactionFlags();
+     if (transactionFlags) {
+@@ -3455,6 +3480,9 @@ void SurfaceFlinger::setTransactionState(
+         // before returning.
+         if (flags & eSynchronous) {
+             mTransactionPending = true;
++            if (mEarlySyncTransactions && displays.isEmpty() && !(flags & eAnimation)) {
++                postMessageAsync(new LambdaMessage([this]() { handleSyncTransaction(); }));
++            }
+         }
+         if (flags & eAnimation) {
+             mAnimTransactionPending = true;
+diff --git a/services/surfaceflinger/SurfaceFlinger.h b/services/surfaceflinger/SurfaceFlinger.h
+index e2df33f..c4a8a10 100644
+--- a/services/surfaceflinger/SurfaceFlinger.h
++++ b/services/surfaceflinger/SurfaceFlinger.h
+@@ -509,6 +509,7 @@ private:
+ 
+     // Returns whether the transaction actually modified any state
+     bool handleMessageTransaction();
++    void handleSyncTransaction();
+ 
+     // Returns whether a new buffer has been latched (see handlePageFlip())
+     bool handleMessageInvalidate();
+@@ -869,6 +870,9 @@ private:
+     bool mForceFullDamage;
+     bool mPropagateBackpressure = true;
+     nsecs_t mLatchMarginNs = 0;
++    bool mEarlySyncTransactions = false;
++    // main thread only: a transaction was committed since the last INVALIDATE
++    bool mEarlyTransactionCommitted = false;
+     nsecs_t mLatchDeadline = 0;
+     std::unique_ptr<SurfaceInterceptor> mInterceptor =
+             std::make_unique<impl::SurfaceInterceptor>(this);
+-- 
+2.17.1
+

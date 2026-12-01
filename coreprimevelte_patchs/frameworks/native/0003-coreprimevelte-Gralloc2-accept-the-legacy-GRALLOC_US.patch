@@ -1,7 +1,7 @@
 From 02ae325597a0b1ac6dd2d622ff1d554f20de46ca Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Thu, 12 Nov 2026 00:52:31 +0100
-Subject: [PATCH 3/6] coreprimevelte: Gralloc2: accept the legacy
+Subject: [PATCH 3/7] coreprimevelte: Gralloc2: accept the legacy
  GRALLOC_USAGE_FOREIGN_BUFFERS bit
 
 Change-Id: I2aae1aee5d4898191ab20d6bd290fd7193cf699a

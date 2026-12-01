@@ -1,7 +1,7 @@
 From cc07fae1a4b8a1f4774e573050658476ab5bd958 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Thu, 12 Nov 2026 04:43:15 +0100
-Subject: [PATCH 5/6] coreprimevelte: ISurfaceComposer: keep capture buffers
+Subject: [PATCH 5/7] coreprimevelte: ISurfaceComposer: keep capture buffers
  alive for Vivante gralloc
 
 Change-Id: Ic986eb2229feb12465640cd47f49f4b9afca3fbc
