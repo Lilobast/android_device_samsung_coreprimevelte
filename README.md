@@ -73,7 +73,7 @@ The update-binary of a Pie zip cannot read TWRP 3.0.2's property format. `releas
 makes the device check of the zip also accept the recovery's own getprop or default.prop, so the same
 zip installs from TWRP 3.0.2 and newer and still refuses other devices.
 
-## Status (2026-11-30 build)
+## Status (2026-12-01 build)
 Works: GPU UI with HWC composition, 720p/1080p hardware video, screen recording, camera preview,
 photos and video recording (back camera), audio, Wi-Fi, Bluetooth, NFC, sensors, GPS engine, MTP,
 modem (baseband, IMEI, SIM state), offline charging, zram swap, LiveDisplay, secure adb, SELinux
@@ -82,7 +82,8 @@ enforcing (the Marvell modem/GPS/wireless daemons are permissive domains).
 Security: the LineageOS 16.0 sources carry the Android backports up to the November 2025 bulletin
 (shown as 2025-11-01). The kernel is Linux 3.14.79 (the last 3.14 release) with about 350 later fixes
 from 3.16.y and 4.4.y, among them CVE-2016-5195, CVE-2017-7533, CVE-2019-11477/11478/11479,
-CVE-2020-29661, CVE-2021-0920 and CVE-2021-33909. It is not a maintained kernel: not everything
+CVE-2020-29661, CVE-2021-0920, CVE-2021-22555 and CVE-2021-33909, and is built with the Cortex-A53 erratum
+workarounds (843419, 835769). It is not a maintained kernel: not everything
 found since 2016 is fixed, and the vendor firmware and blobs stay at the level of the stock ROM.
 
 Calls, SMS and mobile data follow the stock RIL formats but have never been tested with a SIM. Do
