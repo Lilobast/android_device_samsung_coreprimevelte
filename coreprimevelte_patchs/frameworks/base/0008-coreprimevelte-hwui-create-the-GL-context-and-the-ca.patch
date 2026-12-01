@@ -1,0 +1,255 @@
+From 04caf683e8b624bd755c94f537718de7f348cf05 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Tue, 1 Dec 2026 04:10:22 +0100
+Subject: [PATCH 8/8] coreprimevelte: hwui: create the GL context and the
+ cached programs early (debug.hwui.early_init)
+
+The context takes 50 ms, in the first frame of an app. Do it on the render thread while the activity is created.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I188affb0b4aa9ce24f30f9e9c2ba22f3b0db16d7
+---
+ core/java/android/app/ActivityThread.java    |  5 ++-
+ core/java/android/view/ThreadedRenderer.java | 13 ++++++
+ core/jni/android_view_ThreadedRenderer.cpp   |  5 +++
+ libs/hwui/ProgramBinaryCache.cpp             | 45 ++++++++++++++++----
+ libs/hwui/ProgramBinaryCache.h               |  8 ++++
+ libs/hwui/renderstate/RenderState.cpp        |  2 +
+ libs/hwui/renderthread/RenderProxy.cpp       | 14 ++++++
+ libs/hwui/renderthread/RenderProxy.h         |  2 +
+ 8 files changed, 85 insertions(+), 9 deletions(-)
+
+diff --git a/core/java/android/app/ActivityThread.java b/core/java/android/app/ActivityThread.java
+index 14a622a6..42eb61fd 100644
+--- a/core/java/android/app/ActivityThread.java
++++ b/core/java/android/app/ActivityThread.java
+@@ -3079,7 +3079,10 @@ public final class ActivityThread extends ClientTransactionHandler {
+ 
+         // Initialize before creating the activity
+         if (!ThreadedRenderer.sRendererDisabled) {
+-            GraphicsEnvironment.earlyInitEGL();
++            if ((r.activityInfo.flags & ActivityInfo.FLAG_HARDWARE_ACCELERATED) == 0
++                    || !ThreadedRenderer.earlyInit()) {
++                GraphicsEnvironment.earlyInitEGL();
++            }
+         }
+         WindowManagerGlobal.initialize();
+ 
+diff --git a/core/java/android/view/ThreadedRenderer.java b/core/java/android/view/ThreadedRenderer.java
+index 5952d782..4dbdc197 100644
+--- a/core/java/android/view/ThreadedRenderer.java
++++ b/core/java/android/view/ThreadedRenderer.java
+@@ -268,6 +268,19 @@ public final class ThreadedRenderer {
+         return sSupportsOpenGL.booleanValue();
+     }
+ 
++    /**
++     * Starts to create the GL context of this process, ahead of its first frame.
++     *
++     * @return False if this is not enabled.
++     *
++     * @hide
++     */
++    public static boolean earlyInit() {
++        return !sRendererDisabled && nEarlyInit();
++    }
++
++    private static native boolean nEarlyInit();
++
+     /**
+      * Sets the directory to use as a persistent storage for threaded rendering
+      * resources.
+diff --git a/core/jni/android_view_ThreadedRenderer.cpp b/core/jni/android_view_ThreadedRenderer.cpp
+index 7493e0d1..0793ea0b 100644
+--- a/core/jni/android_view_ThreadedRenderer.cpp
++++ b/core/jni/android_view_ThreadedRenderer.cpp
+@@ -1101,6 +1101,10 @@ static void android_view_ThreadedRenderer_removeFrameMetricsObserver(JNIEnv* env
+ // Shaders
+ // ----------------------------------------------------------------------------
+ 
++static jboolean android_view_ThreadedRenderer_earlyInit(JNIEnv* env, jobject clazz) {
++    return RenderProxy::earlyInit();
++}
++
+ static void android_view_ThreadedRenderer_setupShadersDiskCache(JNIEnv* env, jobject clazz,
+         jstring diskCachePath, jstring skiaDiskCachePath) {
+     const char* cacheArray = env->GetStringUTFChars(diskCachePath, NULL);
+@@ -1156,6 +1160,7 @@ static const JNINativeMethod gMethods[] = {
+     { "nNotifyFramePending", "(J)V", (void*) android_view_ThreadedRenderer_notifyFramePending },
+     { "nSerializeDisplayListTree", "(J)V", (void*) android_view_ThreadedRenderer_serializeDisplayListTree },
+     { "nDumpProfileInfo", "(JLjava/io/FileDescriptor;I)V", (void*) android_view_ThreadedRenderer_dumpProfileInfo },
++    { "nEarlyInit", "()Z", (void*) android_view_ThreadedRenderer_earlyInit },
+     { "setupShadersDiskCache", "(Ljava/lang/String;Ljava/lang/String;)V",
+                 (void*) android_view_ThreadedRenderer_setupShadersDiskCache },
+     { "nAddRenderNode", "(JJZ)V", (void*) android_view_ThreadedRenderer_addRenderNode},
+diff --git a/libs/hwui/ProgramBinaryCache.cpp b/libs/hwui/ProgramBinaryCache.cpp
+index 446b08c9..b99ed3ee 100644
+--- a/libs/hwui/ProgramBinaryCache.cpp
++++ b/libs/hwui/ProgramBinaryCache.cpp
+@@ -162,15 +162,11 @@ bool ProgramBinaryCache::prepare() {
+     return true;
+ }
+ 
+-GLuint ProgramBinaryCache::load(uint64_t key) {
+-    std::lock_guard<std::mutex> lock(mLock);
+-    if (!prepare()) return 0;
+-    auto it = mEntries.find(key);
+-    if (it == mEntries.end()) return 0;
+-
++// lock held
++GLuint ProgramBinaryCache::create(const Entry& entry) {
+     ATRACE_NAME("ProgramBinaryCache program");
+     GLuint program = glCreateProgram();
+-    programBinary(program, it->second.format, it->second.data.data(), it->second.data.size());
++    programBinary(program, entry.format, entry.data.data(), entry.data.size());
+     GLint status = GL_FALSE;
+     if (glGetError() == GL_NO_ERROR) glGetProgramiv(program, GL_LINK_STATUS, &status);
+     if (status != GL_TRUE) {
+@@ -178,12 +174,45 @@ GLuint ProgramBinaryCache::load(uint64_t key) {
+         glDeleteProgram(program);
+         while (glGetError() != GL_NO_ERROR) {
+         }
+-        mEntries.erase(it);
+         return 0;
+     }
+     return program;
+ }
+ 
++GLuint ProgramBinaryCache::load(uint64_t key) {
++    std::lock_guard<std::mutex> lock(mLock);
++    if (!prepare()) return 0;
++    auto ready = mPreloaded.find(key);
++    if (ready != mPreloaded.end()) {
++        GLuint program = ready->second;
++        mPreloaded.erase(ready);
++        return program;
++    }
++    auto it = mEntries.find(key);
++    if (it == mEntries.end()) return 0;
++    GLuint program = create(it->second);
++    if (!program) mEntries.erase(it);
++    return program;
++}
++
++void ProgramBinaryCache::preload() {
++    std::lock_guard<std::mutex> lock(mLock);
++    if (!prepare()) return;
++    ATRACE_NAME("ProgramBinaryCache preload");
++    for (const auto& it : mEntries) {
++        if (mPreloaded.count(it.first)) continue;
++        GLuint program = create(it.second);
++        if (!program) break;
++        mPreloaded[it.first] = program;
++    }
++}
++
++void ProgramBinaryCache::onContextDestroyed() {
++    std::lock_guard<std::mutex> lock(mLock);
++    for (const auto& it : mPreloaded) glDeleteProgram(it.second);
++    mPreloaded.clear();
++}
++
+ void ProgramBinaryCache::store(uint64_t key, GLuint program) {
+     std::lock_guard<std::mutex> lock(mLock);
+     if (!prepare()) return;
+diff --git a/libs/hwui/ProgramBinaryCache.h b/libs/hwui/ProgramBinaryCache.h
+index 7e9a75ef..68b3f58e 100644
+--- a/libs/hwui/ProgramBinaryCache.h
++++ b/libs/hwui/ProgramBinaryCache.h
+@@ -46,6 +46,12 @@ public:
+     /** Creates a program from the cache; returns 0 if there is none. GL thread only. */
+     GLuint load(uint64_t key);
+ 
++    /** Creates all known programs ahead of their use. GL thread only. */
++    void preload();
++
++    /** Forgets the programs made by preload(). GL thread only, before the context goes. */
++    void onContextDestroyed();
++
+     /** Adds a linked program. GL thread only. */
+     void store(uint64_t key, GLuint program);
+ 
+@@ -58,6 +64,7 @@ private:
+     };
+ 
+     bool prepare();
++    GLuint create(const Entry& entry);
+ 
+     std::mutex mLock;
+     std::string mFilename;
+@@ -65,6 +72,7 @@ private:
+     bool mUsable = false;
+     size_t mFileSize = 0;
+     std::unordered_map<uint64_t, Entry> mEntries;
++    std::unordered_map<uint64_t, GLuint> mPreloaded;
+ };
+ 
+ };  // namespace uirenderer
+diff --git a/libs/hwui/renderstate/RenderState.cpp b/libs/hwui/renderstate/RenderState.cpp
+index 5e33353c..8ec6a8de 100644
+--- a/libs/hwui/renderstate/RenderState.cpp
++++ b/libs/hwui/renderstate/RenderState.cpp
+@@ -13,6 +13,7 @@
+  * See the License for the specific language governing permissions and
+  * limitations under the License.
+  */
++#include "ProgramBinaryCache.h"
+ #include "renderstate/RenderState.h"
+ #include <GpuMemoryTracker.h>
+ #include "DeferredLayerUpdater.h"
+@@ -69,6 +70,7 @@ static void layerLostGlContext(Layer* layer) {
+ }
+ 
+ void RenderState::onGLContextDestroyed() {
++    ProgramBinaryCache::get().onContextDestroyed();
+     mLayerPool->clear();
+ 
+     // TODO: reset all cached state in state objects
+diff --git a/libs/hwui/renderthread/RenderProxy.cpp b/libs/hwui/renderthread/RenderProxy.cpp
+index 02076111..12856d36 100644
+--- a/libs/hwui/renderthread/RenderProxy.cpp
++++ b/libs/hwui/renderthread/RenderProxy.cpp
+@@ -14,6 +14,8 @@
+  * limitations under the License.
+  */
+ 
++#include <cutils/properties.h>
++#include "ProgramBinaryCache.h"
+ #include "RenderProxy.h"
+ 
+ #include "DeferredLayerUpdater.h"
+@@ -182,6 +184,18 @@ void RenderProxy::destroyHardwareResources() {
+     return mRenderThread.queue().runSync([&]() { mContext->destroyHardwareResources(); });
+ }
+ 
++bool RenderProxy::earlyInit() {
++    if (!property_get_bool("debug.hwui.early_init", false)) return false;
++    RenderThread& thread = RenderThread::getInstance();
++    if (Properties::getRenderPipelineType() != RenderPipelineType::OpenGL) return false;
++    thread.queue().post([&thread]() {
++        if (thread.eglManager().hasEglContext()) return;
++        thread.eglManager().initialize();
++        ProgramBinaryCache::get().preload();
++    });
++    return true;
++}
++
+ void RenderProxy::trimMemory(int level) {
+     // Avoid creating a RenderThread to do a trimMemory.
+     if (RenderThread::hasInstance()) {
+diff --git a/libs/hwui/renderthread/RenderProxy.h b/libs/hwui/renderthread/RenderProxy.h
+index 0d29b4bc..8aab85cf 100644
+--- a/libs/hwui/renderthread/RenderProxy.h
++++ b/libs/hwui/renderthread/RenderProxy.h
+@@ -93,6 +93,8 @@ public:
+ 
+     ANDROID_API void destroyHardwareResources();
+     ANDROID_API static void trimMemory(int level);
++    // Creates the GL context and the cached programs; returns false if this is not enabled.
++    ANDROID_API static bool earlyInit();
+     ANDROID_API static void overrideProperty(const char* name, const char* value);
+ 
+     ANDROID_API void fence();
+-- 
+2.17.1
+

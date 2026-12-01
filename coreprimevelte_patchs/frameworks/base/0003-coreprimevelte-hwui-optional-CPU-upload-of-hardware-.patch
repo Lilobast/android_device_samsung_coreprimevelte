@@ -1,7 +1,7 @@
 From fdcc5749ffb9f6d29ceb35cc7d35fe8fb0bf3a68 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Thu, 12 Nov 2026 02:11:29 +0100
-Subject: [PATCH 3/7] coreprimevelte: hwui: optional CPU upload of hardware
+Subject: [PATCH 3/8] coreprimevelte: hwui: optional CPU upload of hardware
  bitmaps (ro.hwui.hw_bitmap_cpu_upload)
 
 Change-Id: I338b29704c4ebe4f3782aff781929b22699ca5d3

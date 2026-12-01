@@ -1,7 +1,7 @@
 From 58a75d415c10f6bb45410bce8c8cedaf5ff2c882 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Thu, 12 Nov 2026 16:50:03 +0100
-Subject: [PATCH 5/7] coreprimevelte: GnssGeofenceProvider: geofence support
+Subject: [PATCH 5/8] coreprimevelte: GnssGeofenceProvider: geofence support
  check without waiting on android.bg
 
 Change-Id: Icffcce40974d606b307eb57ba1a2acc8f4f5c547

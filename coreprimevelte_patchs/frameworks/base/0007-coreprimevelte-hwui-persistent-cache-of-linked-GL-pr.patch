@@ -1,7 +1,7 @@
 From 0209742f9494e9c05a9e665bd95a2ff6ffba54f2 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Tue, 1 Dec 2026 02:27:02 +0100
-Subject: [PATCH 7/7] coreprimevelte: hwui: persistent cache of linked GL
+Subject: [PATCH 7/8] coreprimevelte: hwui: persistent cache of linked GL
  programs (debug.hwui.program_cache)
 
 The Vivante compiler needs 10 ms per shader and does not use EGL_ANDROID_blob_cache: about 100 ms in the first frame of every app.

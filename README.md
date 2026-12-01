@@ -64,7 +64,7 @@ repo sync -c -j8
 device/samsung/coreprimevelte/coreprimevelte_patchs/apply.sh
 source build/envsetup.sh && lunch lineage_coreprimevelte-userdebug && mka bacon
 ```
-`coreprimevelte_patchs/<project>/*.patch` are 43 commits on 14 LineageOS projects (art, bionic, build/make,
+`coreprimevelte_patchs/<project>/*.patch` are 44 commits on 14 LineageOS projects (art, bionic, build/make,
 frameworks/av, base, native, hardware/interfaces, hardware/marvell/bt, hardware/ril, FMRadio,
 Settings, system/core, system/nfc, vendor/lineage). `apply.sh` applies them with `git am` and
 checks the result against the trees of the release (`release-trees.txt`); re-running is safe.
