@@ -1,0 +1,41 @@
+From 6cd929254eef339d0bb226ec3cf2eaab6e544aee Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Tue, 1 Dec 2026 13:12:13 +0100
+Subject: [PATCH] coreprimevelte: create LauncherAppState before the recents
+ task loader
+
+A binder thread of TouchInteractionService loading a task icon held the lock of RecentsTaskLoader while it waited for the main thread to create LauncherAppState; the main thread waited for that lock in onTrimMemory. Home was stuck until the process was killed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I20c1a61166bb7703e79bcf42a4de5dba1e4a6bf1
+---
+ quickstep/src/com/android/quickstep/RecentsModel.java | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/quickstep/src/com/android/quickstep/RecentsModel.java b/quickstep/src/com/android/quickstep/RecentsModel.java
+index 0b97f01..5b3347f 100644
+--- a/quickstep/src/com/android/quickstep/RecentsModel.java
++++ b/quickstep/src/com/android/quickstep/RecentsModel.java
+@@ -36,6 +36,7 @@ import android.util.LruCache;
+ import android.util.SparseArray;
+ import android.view.accessibility.AccessibilityManager;
+ 
++import com.android.launcher3.LauncherAppState;
+ import com.android.launcher3.MainThreadExecutor;
+ import com.android.launcher3.R;
+ import com.android.launcher3.util.Preconditions;
+@@ -113,6 +114,11 @@ public class RecentsModel extends TaskStackChangeListener {
+                 return new NormalizedIconLoader(context, iconCache, activityInfoCache);
+             }
+         };
++        // The icon loader needs it, on binder threads and while it holds the lock of the task loader.
++        // If it would have to be created on the main thread then, the main thread could be waiting
++        // for that lock (onTrimMemory): home would be stuck for good.
++        LauncherAppState.getInstance(context);
++
+         mRecentsTaskLoader.startLoader(mContext);
+         ActivityManagerWrapper.getInstance().registerTaskStackListener(this);
+ 
+-- 
+2.17.1
+

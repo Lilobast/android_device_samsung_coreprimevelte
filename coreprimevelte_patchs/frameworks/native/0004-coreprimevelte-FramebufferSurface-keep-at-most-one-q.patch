@@ -1,7 +1,7 @@
-From c77baa5e76fc956786680ec8193f691c09769950 Mon Sep 17 00:00:00 2001
+From 6d9254102f300a65fa0de3b28ad1417eee5ee927 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Thu, 12 Nov 2026 01:20:06 +0100
-Subject: [PATCH 4/5] coreprimevelte: FramebufferSurface: keep at most one
+Subject: [PATCH 4/6] coreprimevelte: FramebufferSurface: keep at most one
  queued frame (legacy EGL)
 
 Change-Id: I465996181e1d698f0bcb742b06ac0409cf952011

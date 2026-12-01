@@ -1,0 +1,116 @@
+From ddc60a9770c4b53307603434b3243bc65746e5f1 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Tue, 1 Dec 2026 13:12:12 +0100
+Subject: [PATCH 6/6] coreprimevelte: SurfaceFlinger: wait a little for a frame
+ which is still being drawn
+
+A queued frame whose fence was still pending at the start of the composition was left for the next vsync, even when the GPU needed only a few more ms for it. Wait for it until debug.sf.latch_margin_ns before the next vsync (default 0: do not wait).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Id41d31c52f606d435b18a7b4cdff6052e8080521
+---
+ services/surfaceflinger/BufferLayer.cpp    | 17 ++++++++++++++++-
+ services/surfaceflinger/BufferLayer.h      |  4 ++++
+ services/surfaceflinger/SurfaceFlinger.cpp |  6 ++++++
+ services/surfaceflinger/SurfaceFlinger.h   |  4 ++++
+ 4 files changed, 30 insertions(+), 1 deletion(-)
+
+diff --git a/services/surfaceflinger/BufferLayer.cpp b/services/surfaceflinger/BufferLayer.cpp
+index 56a2f60..60941d5 100644
+--- a/services/surfaceflinger/BufferLayer.cpp
++++ b/services/surfaceflinger/BufferLayer.cpp
+@@ -416,7 +416,7 @@ Region BufferLayer::latchBuffer(bool& recomputeVisibleRegions, nsecs_t latchTime
+ 
+     // If the head buffer's acquire fence hasn't signaled yet, return and
+     // try again later
+-    if (!headFenceHasSignaled()) {
++    if (!headFenceHasSignaled() && !waitForHeadFence()) {
+         mFlinger->signalLayerUpdate();
+         return outDirtyRegion;
+     }
+@@ -951,6 +951,21 @@ bool BufferLayer::headFenceHasSignaled() const {
+             Fence::SIGNAL_TIME_PENDING;
+ }
+ 
++bool BufferLayer::waitForHeadFence() const {
++    sp<Fence> fence;
++    {
++        Mutex::Autolock lock(mQueueItemLock);
++        if (mQueueItems.empty()) return true;
++        fence = mQueueItems[0].mFence;
++    }
++    const nsecs_t timeout = mFlinger->getLatchDeadline() - systemTime();
++    if (fence == nullptr || timeout < ms2ns(1)) return false;
++
++    ATRACE_NAME("waitForHeadFence");
++    fence->wait(static_cast<int>(ns2ms(timeout)));
++    return headFenceHasSignaled();
++}
++
+ uint32_t BufferLayer::getEffectiveScalingMode() const {
+     if (mOverrideScalingMode >= 0) {
+         return mOverrideScalingMode;
+diff --git a/services/surfaceflinger/BufferLayer.h b/services/surfaceflinger/BufferLayer.h
+index 7d75dea..371e2f2 100644
+--- a/services/surfaceflinger/BufferLayer.h
++++ b/services/surfaceflinger/BufferLayer.h
+@@ -166,6 +166,10 @@ private:
+     uint64_t getHeadFrameNumber() const;
+     bool headFenceHasSignaled() const;
+ 
++    // Waits until the latch deadline of this frame for the head buffer's fence; returns whether it
++    // has signaled.
++    bool waitForHeadFence() const;
++
+     // Returns the current scaling mode, unless mOverrideScalingMode
+     // is set, in which case, it returns mOverrideScalingMode
+     uint32_t getEffectiveScalingMode() const override;
+diff --git a/services/surfaceflinger/SurfaceFlinger.cpp b/services/surfaceflinger/SurfaceFlinger.cpp
+index 40783c9..ebd96a1 100644
+--- a/services/surfaceflinger/SurfaceFlinger.cpp
++++ b/services/surfaceflinger/SurfaceFlinger.cpp
+@@ -357,6 +357,10 @@ SurfaceFlinger::SurfaceFlinger() : SurfaceFlinger(SkipInitialization) {
+     auto listSize = property_get_int32("debug.sf.max_igbp_list_size", int32_t(defaultListSize));
+     mMaxGraphicBufferProducerListSize = (listSize > 0) ? size_t(listSize) : defaultListSize;
+ 
++    // A frame which is queued but still being drawn is waited for until this long before the next
++    // vsync, instead of being left for the one after (0: not at all).
++    mLatchMarginNs = property_get_int32("debug.sf.latch_margin_ns", 0);
++
+     property_get("debug.sf.early_phase_offset_ns", value, "-1");
+     const int earlySfOffsetNs = atoi(value);
+ 
+@@ -2927,6 +2931,8 @@ bool SurfaceFlinger::handlePageFlip()
+     ALOGV("handlePageFlip");
+ 
+     nsecs_t latchTime = systemTime();
++    mLatchDeadline = mLatchMarginNs > 0
++            ? mPrimaryDispSync.computeNextRefresh(0) - mLatchMarginNs : 0;
+ 
+     bool visibleRegions = false;
+     bool frameQueued = false;
+diff --git a/services/surfaceflinger/SurfaceFlinger.h b/services/surfaceflinger/SurfaceFlinger.h
+index 58099c5..e2df33f 100644
+--- a/services/surfaceflinger/SurfaceFlinger.h
++++ b/services/surfaceflinger/SurfaceFlinger.h
+@@ -766,6 +766,8 @@ private:
+     LayersProto dumpProtoInfo(LayerVector::StateSet stateSet) const;
+     LayersProto dumpVisibleLayersProtoInfo(int32_t hwcId) const;
+ 
++    nsecs_t getLatchDeadline() const { return mLatchDeadline; }
++
+     bool isLayerTripleBufferingDisabled() const {
+         return this->mLayerTripleBufferingDisabled;
+     }
+@@ -866,6 +868,8 @@ private:
+     nsecs_t mLastTransactionTime;
+     bool mForceFullDamage;
+     bool mPropagateBackpressure = true;
++    nsecs_t mLatchMarginNs = 0;
++    nsecs_t mLatchDeadline = 0;
+     std::unique_ptr<SurfaceInterceptor> mInterceptor =
+             std::make_unique<impl::SurfaceInterceptor>(this);
+     SurfaceTracing mTracing;
+-- 
+2.17.1
+
