@@ -1,7 +1,7 @@
 From e965eec3396dccd14af98795ec9781ca5484b231 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Wed, 11 Nov 2026 19:11:01 +0100
-Subject: [PATCH 2/9] coreprimevelte: hwui: buffer age from the window
+Subject: [PATCH 2/7] coreprimevelte: hwui: buffer age from the window
  (debug.hwui.window_buffer_age)
 
 Change-Id: I911dd4375ad7ec2524b2ac4269b003b173ff18f0

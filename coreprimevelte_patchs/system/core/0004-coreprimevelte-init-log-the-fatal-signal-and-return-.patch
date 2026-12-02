@@ -1,7 +1,7 @@
-From e11a370443c974deab8b201ca47dd96a82dd3c41 Mon Sep 17 00:00:00 2001
+From 4f2218ba8a5203cf7dfe63ff7d84006d64c18cda Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Thu, 12 Nov 2026 00:03:46 +0100
-Subject: [PATCH 5/7] coreprimevelte: init: log the fatal signal and return
+Subject: [PATCH 4/6] coreprimevelte: init: log the fatal signal and return
  addresses before rebooting (bring-up)
 
 Change-Id: Ieb9193d05bd12de94b68f44c58ec7de5fbb9fa82

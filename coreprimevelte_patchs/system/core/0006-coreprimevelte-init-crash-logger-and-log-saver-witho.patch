@@ -1,7 +1,7 @@
-From dcdcbfd2b2e2c28548d49c26688cc6199d7d9c14 Mon Sep 17 00:00:00 2001
+From 1377a159cd9591e7fbea6b96bfd3a41b41546df6 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Thu, 12 Nov 2026 00:31:05 +0100
-Subject: [PATCH 7/7] coreprimevelte: init: crash logger and log saver without
+Subject: [PATCH 6/6] coreprimevelte: init: crash logger and log saver without
  heap use (bring-up)
 
 Change-Id: Ib6dd3eeb0af83ee35d75504cb437e7c169c10980
