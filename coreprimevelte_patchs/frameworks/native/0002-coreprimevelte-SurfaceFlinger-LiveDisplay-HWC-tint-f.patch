@@ -1,7 +1,7 @@
 From 3aa9a95e8f314cd270b6d8b94ea1c8ef55734448 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Wed, 11 Nov 2026 20:32:28 +0100
-Subject: [PATCH 2/7] coreprimevelte: SurfaceFlinger: LiveDisplay HWC tint for
+Subject: [PATCH 2/8] coreprimevelte: SurfaceFlinger: LiveDisplay HWC tint for
  GPU-only frames
 
 Change-Id: I37a3974547f5fcb8a099577e5d7cfd46465c8e4a

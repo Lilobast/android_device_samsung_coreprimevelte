@@ -1,7 +1,7 @@
 From 12ecdc6932b9e69fd85425dd764e210c2c381848 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Wed, 2 Dec 2026 00:39:23 +0100
-Subject: [PATCH 7/7] coreprimevelte: SurfaceFlinger: commit synchronous
+Subject: [PATCH 7/8] coreprimevelte: SurfaceFlinger: commit synchronous
  transactions without waiting for the vsync
 
 Opening the notification shade resizes its window and waited 12 ms for that. Commit such a transaction at once (debug.sf.early_sync); it is shown with the next composition as before.

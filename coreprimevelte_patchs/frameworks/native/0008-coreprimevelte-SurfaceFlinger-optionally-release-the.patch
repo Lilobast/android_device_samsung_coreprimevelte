@@ -1,0 +1,51 @@
+From 8d8bef2e2bc596c85b4888af5701dc6db23af812 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 2 Dec 2026 21:10:04 +0100
+Subject: [PATCH 8/8] coreprimevelte: SurfaceFlinger: optionally release the
+ previous buffer at latch
+
+Android P holds a layer's previous buffer until the composition that replaced it has been presented, to attach that composition's release fence to it. An app that draws close to SurfaceFlinger's wake-up (SystemUI in quick settings and the notification shade) therefore found no free buffer and waited ~7.5 ms in dequeueBuffer, which pushed its frame past the next composition.
+
+With ro.sf.release_buffer_on_latch=1 the previous buffer is released when the next one is latched, with the fences of the compositions that displayed it (an HWC1 composer through HWC2On1Adapter returns a release fence for the buffer it was given, and setReleaseFence() attaches it to the current buffer). Default off.
+
+coreprimevelte (hwcomposer composes synchronously, every layer release fence is signaled when set returns): SystemUI dequeueBuffer 7.5 -> 1.7-2.9 ms, quick settings page swipe doFrame -> scan-out 38 -> 22 ms (3 of 4 runs), shade 22 ms; UI suite 99.2 % at 60 fps either way, 720p60 / 1080p30 playback unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I323c8660b81cd61c7c0927f6e7c49f31559e9728
+---
+ services/surfaceflinger/BufferLayerConsumer.cpp | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/services/surfaceflinger/BufferLayerConsumer.cpp b/services/surfaceflinger/BufferLayerConsumer.cpp
+index 87333d0..91fa0f8 100644
+--- a/services/surfaceflinger/BufferLayerConsumer.cpp
++++ b/services/surfaceflinger/BufferLayerConsumer.cpp
+@@ -21,6 +21,8 @@
+ 
+ #include "BufferLayerConsumer.h"
+ 
++#include <cutils/properties.h>
++
+ #include "DispSync.h"
+ #include "Layer.h"
+ #include "RenderEngine/Image.h"
+@@ -200,8 +202,14 @@ status_t BufferLayerConsumer::updateTexImage(BufferRejecter* rejecter, const Dis
+         return BUFFER_REJECTED;
+     }
+ 
+-    // Release the previous buffer.
+-    err = updateAndReleaseLocked(item, &mPendingRelease);
++    // Release the previous buffer. Normally it is held until the composition that replaces it has
++    // been presented, to receive that composition's release fence. With
++    // ro.sf.release_buffer_on_latch=1 it is released now, with the fences of the compositions that
++    // displayed it (HWC1 composers through HWC2On1Adapter return a release fence for the buffer
++    // they were given, and setReleaseFence() then attaches it to the current buffer): the producer
++    // can dequeue it one composition earlier instead of waiting for SurfaceFlinger's next frame.
++    static const bool sReleaseOnLatch = property_get_bool("ro.sf.release_buffer_on_latch", false);
++    err = updateAndReleaseLocked(item, sReleaseOnLatch ? nullptr : &mPendingRelease);
+     if (err != NO_ERROR) {
+         return err;
+     }
+-- 
+2.17.1
+

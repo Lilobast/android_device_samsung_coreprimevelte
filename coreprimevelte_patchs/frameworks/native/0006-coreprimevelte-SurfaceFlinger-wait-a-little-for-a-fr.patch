@@ -1,7 +1,7 @@
 From ddc60a9770c4b53307603434b3243bc65746e5f1 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Tue, 1 Dec 2026 13:12:12 +0100
-Subject: [PATCH 6/7] coreprimevelte: SurfaceFlinger: wait a little for a frame
+Subject: [PATCH 6/8] coreprimevelte: SurfaceFlinger: wait a little for a frame
  which is still being drawn
 
 A queued frame whose fence was still pending at the start of the composition was left for the next vsync, even when the GPU needed only a few more ms for it. Wait for it until debug.sf.latch_margin_ns before the next vsync (default 0: do not wait).
