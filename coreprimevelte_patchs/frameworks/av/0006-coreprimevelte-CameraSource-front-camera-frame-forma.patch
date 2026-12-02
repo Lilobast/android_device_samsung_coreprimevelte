@@ -1,7 +1,7 @@
 From 3693b642c452b7b6fb289a08be7e5662a2d741ed Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Mon, 30 Nov 2026 01:33:12 +0100
-Subject: [PATCH 6/6] coreprimevelte: CameraSource: front camera frame format
+Subject: [PATCH 6/7] coreprimevelte: CameraSource: front camera frame format
 
 The stock front camera names planar YUV yuv420p-i420.
 

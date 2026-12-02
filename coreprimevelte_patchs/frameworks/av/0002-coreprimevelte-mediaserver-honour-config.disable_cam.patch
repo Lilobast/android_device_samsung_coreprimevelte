@@ -1,7 +1,7 @@
 From cb1d7dcbf456b10dc20be58fc3bafe741da23dbe Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Thu, 12 Nov 2026 01:45:31 +0100
-Subject: [PATCH 2/6] coreprimevelte: mediaserver: honour
+Subject: [PATCH 2/7] coreprimevelte: mediaserver: honour
  config.disable_cameraservice
 
 Change-Id: Iaba73b389d598788d31ec2ec56138d3de3f16490

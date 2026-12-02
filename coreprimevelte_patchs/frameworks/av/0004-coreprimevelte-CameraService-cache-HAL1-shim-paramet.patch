@@ -1,7 +1,7 @@
 From f14a163bf079227147c0574461e7163228d4d120 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Thu, 12 Nov 2026 17:22:54 +0100
-Subject: [PATCH 4/6] coreprimevelte: CameraService: cache HAL1 shim parameters
+Subject: [PATCH 4/7] coreprimevelte: CameraService: cache HAL1 shim parameters
  at startup
 
 Change-Id: I75232b4737379fc6f22c657ae010e7220e765166

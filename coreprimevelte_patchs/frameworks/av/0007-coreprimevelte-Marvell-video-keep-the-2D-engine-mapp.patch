@@ -1,0 +1,176 @@
+From 1eacdbff97e8b6250c29dfa6e77b045907e04844 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 2 Dec 2026 02:48:03 +0100
+Subject: [PATCH 7/7] coreprimevelte: Marvell video: keep the 2D-engine
+ mappings; 2D-engine encoder input
+
+Decoder output: the 2D-engine surfaces of the decoder and window buffers are kept between frames instead of mapping (and cleaning) all their pages for every copy; freeBuffer() and new window buffers invalidate them. 720p decoding 76 -> 110 fps, 1080p baseline 60 -> 68 fps.
+
+Encoder surface input (screen recording): the GPU-rendered RGBA frame is copied by the 2D engine into cached memory, the CPU cache is invalidated, libyuv converts it there and the 2D engine writes the NV12 planes into the encoder buffer. Screen recording 480x800 15 -> 27 fps, 1280x720 9.7 -> 20 fps. persist.mrvl.video.enc_gpu.off=1 for the old CPU path.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I4b59de370e1afc491f52f64bac46a41ac12331e1
+---
+ .../colorconversion/SoftwareRenderer.cpp      |  9 ++-
+ media/libstagefright/omx/OMXNodeInstance.cpp  | 77 ++++++++++++++++++-
+ .../media/stagefright/omx/OMXNodeInstance.h   |  8 ++
+ 3 files changed, 91 insertions(+), 3 deletions(-)
+
+diff --git a/media/libstagefright/colorconversion/SoftwareRenderer.cpp b/media/libstagefright/colorconversion/SoftwareRenderer.cpp
+index 6b41c19..5fbc2a3 100644
+--- a/media/libstagefright/colorconversion/SoftwareRenderer.cpp
++++ b/media/libstagefright/colorconversion/SoftwareRenderer.cpp
+@@ -392,8 +392,13 @@ std::list<FrameRenderTracker::Info> SoftwareRenderer::render(
+         if (mGcuCopy == NULL) {
+             mGcuCopy = new MrvlGcuCopy();
+         }
+-        bool copied = mGcuCopy->copyPlane(src_y, mWidth, dst_y, buf->stride, rowBytes, mCropHeight)
+-                && mGcuCopy->copyPlane(src_uv, mWidth, dst_uv, buf->stride, rowBytes, uvRows);
++        // Keep the 2D surfaces: the decoder buffers live as long as this renderer, the window
++        // buffers are told apart by their id.
++        uint64_t dstKey = GraphicBuffer::from(buf)->getId();
++        bool copied = mGcuCopy->copyPlane(src_y, mWidth, dst_y, buf->stride, rowBytes, mCropHeight,
++                        (uint64_t)(uintptr_t)data, dstKey)
++                && mGcuCopy->copyPlane(src_uv, mWidth, dst_uv, buf->stride, rowBytes, uvRows,
++                        (uint64_t)(uintptr_t)data, dstKey);
+         mGcuCopy->finish();
+         if (!copied) {
+             static int sLogged = 0;
+diff --git a/media/libstagefright/omx/OMXNodeInstance.cpp b/media/libstagefright/omx/OMXNodeInstance.cpp
+index eb7591a..bc8a6ea 100644
+--- a/media/libstagefright/omx/OMXNodeInstance.cpp
++++ b/media/libstagefright/omx/OMXNodeInstance.cpp
+@@ -154,7 +154,9 @@ struct BufferMeta {
+         if (codec->size() == 0 || getPointer() == nullptr) {
+             return false;
+         }
+-        return gcu->copyLinear(codec->data(), getPointer() + header->nOffset, codec->size());
++        // keep the 2D surfaces of this buffer pair; freeBuffer() invalidates them
++        return gcu->copyLinear(codec->data(), getPointer() + header->nOffset, codec->size(),
++                (uint64_t)(uintptr_t)header, (uint64_t)(uintptr_t)header);
+     }
+ 
+     void CopyToOMX(const OMX_BUFFERHEADERTYPE *header) {
+@@ -399,6 +401,10 @@ OMXNodeInstance::OMXNodeInstance(
+ OMXNodeInstance::~OMXNodeInstance() {
+     delete mMrvlGcu;
+     mMrvlGcu = NULL;
++    delete mMrvlGcuIn;
++    mMrvlGcuIn = NULL;
++    free(mMrvlFrame);
++    mMrvlFrame = NULL;
+     free(mName);
+     CHECK(mHandle == NULL);
+ }
+@@ -1623,6 +1629,68 @@ status_t OMXNodeInstance::mrvlSetInputFormat_l() {
+     return OK;
+ }
+ 
++// pxa1908: the 2D engine copies the uncached frame into cached memory (the CPU reads it at
++// ~70 MB/s); after invalidating the CPU cache over it, libyuv converts at full speed.
++bool OMXNodeInstance::mrvlConvertRgbaGpu_l(const sp<GraphicBuffer> &graphicBuffer,
++        const uint8_t *src, int32_t srcStride, int32_t w, int32_t h, uint8_t *dstY,
++        uint8_t *dstUV, int32_t stride) {
++    if (property_get_bool("persist.mrvl.video.enc_gpu.off", false)) {
++        return false;
++    }
++    if (mMrvlGcuIn == NULL) {
++        mMrvlGcuIn = new MrvlGcuCopy();
++    }
++    size_t rowBytes = (size_t)w * 4;
++    size_t chroma = (size_t)(w / 2) * (h / 2);
++    // RGBA frame, U and V, then the NV12 picture (4 KB aligned) written by the 2D engine
++    size_t nv12Offset = (rowBytes * h + chroma * 2 + 4095) & ~(size_t)4095;
++    size_t need = nv12Offset + (size_t)stride * h * 3 / 2;
++    if (mMrvlFrameSize < need) {
++        mMrvlGcuIn->invalidate();  // the 2D surface of the old buffer
++        free(mMrvlFrame);
++        mMrvlFrame = NULL;
++        mMrvlFrameSize = 0;
++        void *p = NULL;
++        if (posix_memalign(&p, 4096, need) != 0) {
++            return false;
++        }
++        mMrvlFrame = (uint8_t *)p;
++        mMrvlFrameSize = need;
++        mMrvlFrameKey++;
++    }
++    bool ok = mMrvlGcuIn->copyPlane(src, (size_t)srcStride * 4, mMrvlFrame, rowBytes, rowBytes,
++            h, graphicBuffer->getId(), mMrvlFrameKey);
++    mMrvlGcuIn->finish();
++    if (!ok || !mMrvlGcuIn->invalidateCpuCache(mMrvlFrame, rowBytes * h)) {
++        static int sLogged = 0;
++        if (sLogged++ < 3) {
++            ALOGW("[%s] 2D copy of the input frame failed, CPU path", mName);
++        }
++        return false;
++    }
++    uint8_t *u = mMrvlFrame + rowBytes * h;
++    uint8_t *v = u + chroma;
++    uint8_t *y2 = mMrvlFrame + nv12Offset;
++    uint8_t *uv2 = y2 + (size_t)stride * h;
++    libyuv::ABGRToI420(mMrvlFrame, rowBytes, y2, stride, u, w / 2, v, w / 2, w, h);
++    libyuv::MergeUVPlane(u, w / 2, v, w / 2, uv2, stride, w / 2, h / 2);
++    // the encoder's buffer is uncached: the 2D engine writes it (after the CPU cache is cleaned)
++    size_t planeBytes = ((size_t)w + 3) & ~(size_t)3;
++    uint64_t key = mMrvlFrameKey | (1ULL << 62);
++    if (mMrvlGcuIn->cleanCpuCache(y2, (size_t)stride * h * 3 / 2)
++            && mMrvlGcuIn->copyPlane(y2, stride, dstY, stride, planeBytes, h, key,
++                    (uint64_t)(uintptr_t)dstY)
++            && mMrvlGcuIn->copyPlane(uv2, stride, dstUV, stride, planeBytes, h / 2, key + 1,
++                    (uint64_t)(uintptr_t)dstUV)) {
++        mMrvlGcuIn->finish();
++        return true;
++    }
++    mMrvlGcuIn->finish();
++    libyuv::CopyPlane(y2, stride, dstY, stride, w, h);
++    libyuv::CopyPlane(uv2, stride, dstUV, stride, w, h / 2);
++    return true;
++}
++
+ status_t OMXNodeInstance::mrvlFillInput_l(
+         OMX_BUFFERHEADERTYPE *header, const sp<GraphicBuffer> &graphicBuffer) {
+     OMX_PARAM_PORTDEFINITIONTYPE def;
+@@ -1665,6 +1733,9 @@ status_t OMXNodeInstance::mrvlFillInput_l(
+     switch ((int)graphicBuffer->getPixelFormat()) {
+         case HAL_PIXEL_FORMAT_RGBA_8888:
+         case HAL_PIXEL_FORMAT_RGBX_8888: {
++            if (mrvlConvertRgbaGpu_l(graphicBuffer, src, srcStride, w, h, dstY, dstUV, stride)) {
++                break;
++            }
+             // The frame is uncached and the conversion reads every row twice (luma, chroma):
+             // copy strips into cached memory first.
+             const int32_t kRows = 16;
+@@ -1790,6 +1861,10 @@ status_t OMXNodeInstance::freeBuffer(
+     }
+     BufferMeta *buffer_meta = static_cast<BufferMeta *>(header->pAppPrivate);
+ 
++    if (mMrvlGcu != NULL) {
++        mMrvlGcu->invalidate();
++    }
++
+     // Invalidate buffers in the client side first before calling OMX_FreeBuffer.
+     // If not, pending events in the client side might access the buffers after free.
+     invalidateBufferID(buffer);
+diff --git a/media/libstagefright/omx/include/media/stagefright/omx/OMXNodeInstance.h b/media/libstagefright/omx/include/media/stagefright/omx/OMXNodeInstance.h
+index 4d8b5c6..0b6dbc7 100644
+--- a/media/libstagefright/omx/include/media/stagefright/omx/OMXNodeInstance.h
++++ b/media/libstagefright/omx/include/media/stagefright/omx/OMXNodeInstance.h
+@@ -141,6 +141,14 @@ private:
+     // port then keeps normal buffers and emptyGraphicBuffer_l() converts every frame to NV12.
+     bool mMrvlConvertInput;
+     std::vector<uint8_t> mMrvlScratch;
++    // RGBA frame copied by the 2D engine (cached, 4 KB aligned) and its CbCr planes
++    MrvlGcuCopy *mMrvlGcuIn = NULL;
++    uint8_t *mMrvlFrame = NULL;
++    size_t mMrvlFrameSize = 0;
++    uint64_t mMrvlFrameKey = 0;
++    bool mrvlConvertRgbaGpu_l(const sp<GraphicBuffer> &graphicBuffer, const uint8_t *src,
++            int32_t srcStride, int32_t w, int32_t h, uint8_t *dstY, uint8_t *dstUV,
++            int32_t stride);
+     status_t mrvlSetInputFormat_l();
+     status_t mrvlFillInput_l(OMX_BUFFERHEADERTYPE *header, const sp<GraphicBuffer> &graphicBuffer);
+ 
+-- 
+2.17.1
+
