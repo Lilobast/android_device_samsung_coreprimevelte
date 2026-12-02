@@ -64,8 +64,8 @@ repo sync -c -j8
 device/samsung/coreprimevelte/coreprimevelte_patchs/apply.sh
 source build/envsetup.sh && lunch lineage_coreprimevelte-userdebug && mka bacon
 ```
-`coreprimevelte_patchs/<project>/*.patch` are 48 commits on 15 LineageOS projects (art, bionic, build/make,
-frameworks/av, base, native, hardware/interfaces, hardware/marvell/bt, hardware/ril, FMRadio,
+`coreprimevelte_patchs/<project>/*.patch` are 50 commits on 16 LineageOS projects (art, bionic, build/make,
+external/skia, frameworks/av, base, native, hardware/interfaces, hardware/marvell/bt, hardware/ril, FMRadio,
 Settings, Trebuchet, system/core, system/nfc, vendor/lineage). `apply.sh` applies them with `git am` and
 checks the result against the trees of the release (`release-trees.txt`); re-running is safe.
 
@@ -89,7 +89,8 @@ found since 2016 is fixed, and the vendor firmware and blobs stay at the level o
 Calls, SMS and mobile data follow the stock RIL formats but have never been tested with a SIM. Do
 not rely on this build for emergency calls. Also not tested: front camera video, GPS outdoors, FM
 with a headset, NFC tags, deep-sleep drain. Widevine is not included (the stock L3 blobs don't load
-on Pie). The Skia GL HWUI pipeline is broken on this GPU: `debug.hwui.renderer=opengl`.
+on Pie). HWUI uses the Skia GL pipeline (Skia fixed for the Vivante GPU); `debug.hwui.renderer=opengl`
+switches apps back to the older HWUI GL pipeline.
 
 ## Credits
 notnoelchannel and Nemirtingas for the original pxa1908 / coreprimevelte trees

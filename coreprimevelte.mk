@@ -75,7 +75,8 @@ PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
     persist.sys.root_access=2
 
 
-# HWUI: the Skia GL pipeline draws nothing for launcher icons on the Vivante GC GPU; the HWUI GL
-# pipeline (the only one on Android 7) works.
+# HWUI: the Skia GL pipeline (with the external/skia fixes for the Vivante GC7000UL) renders the
+# heavy SystemUI scenes (quick settings) at 60 fps where the HWUI GL pipeline drops frames.
+# debug.hwui.renderer=opengl switches apps back to the HWUI GL pipeline (read at app start).
 PRODUCT_PROPERTY_OVERRIDES += \
-    debug.hwui.renderer=opengl
+    debug.hwui.renderer=skiagl

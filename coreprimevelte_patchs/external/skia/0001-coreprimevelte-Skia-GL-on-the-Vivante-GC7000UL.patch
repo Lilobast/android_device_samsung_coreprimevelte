@@ -1,0 +1,239 @@
+From 4472a3cb70fe87d6a9e1d6deeb523a294867e55d Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 2 Dec 2026 06:04:11 +0100
+Subject: [PATCH] coreprimevelte: Skia GL on the Vivante GC7000UL
+
+- External textures: the driver (GLES 3.0) has GL_OES_EGL_image_external but not the ESSL 3 variant and only accepts samplerExternalOES in GLSL ES 1.00 shaders, so external texture support was off and TextureView / SurfaceTexture content was not drawn. External textures are now supported; programs that sample one are converted to GLSL ES 1.00 before compiling (GrGLProgramBuilder), all others stay ES 3.00.
+- Hardware bitmaps (AHardwareBuffer images) are bound as GL_TEXTURE_2D on such drivers instead of external textures (launcher icons were invisible).
+- No image multitexturing on Vivante: in a multitexture draw every image read the first texture (rows of identical launcher icons, the same Settings icon on several rows).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I053c897cfa669c32f87801dd4cc11ef66949e5c6
+---
+ include/gpu/GrShaderCaps.h                  |  5 ++
+ src/gpu/GrAHardwareBufferImageGenerator.cpp | 14 +++-
+ src/gpu/gl/GrGLCaps.cpp                     | 17 ++++-
+ src/gpu/gl/builders/GrGLProgramBuilder.cpp  | 71 +++++++++++++++++++++
+ 4 files changed, 102 insertions(+), 5 deletions(-)
+
+diff --git a/include/gpu/GrShaderCaps.h b/include/gpu/GrShaderCaps.h
+index 86a2566..9ea0308 100644
+--- a/include/gpu/GrShaderCaps.h
++++ b/include/gpu/GrShaderCaps.h
+@@ -72,6 +72,10 @@ public:
+ 
+     bool externalTextureSupport() const { return fExternalTextureSupport; }
+ 
++    // Programs that sample an external texture must be GLSL ES 1.00 (the driver lacks
++    // GL_OES_EGL_image_external_essl3 on a GLES 3 context).
++    bool externalTextureNeedsESSL1() const { return fExternalTextureNeedsESSL1; }
++
+     bool texelFetchSupport() const { return fTexelFetchSupport; }
+ 
+     bool vertexIDSupport() const { return fVertexIDSupport; }
+@@ -244,6 +248,7 @@ private:
+     bool fPreferFlatInterpolation : 1;
+     bool fNoPerspectiveInterpolationSupport : 1;
+     bool fExternalTextureSupport : 1;
++    bool fExternalTextureNeedsESSL1 = false;
+     bool fTexelFetchSupport : 1;
+     bool fVertexIDSupport : 1;
+     bool fFloatIs32Bits : 1;
+diff --git a/src/gpu/GrAHardwareBufferImageGenerator.cpp b/src/gpu/GrAHardwareBufferImageGenerator.cpp
+index 085d27a..5786005 100644
+--- a/src/gpu/GrAHardwareBufferImageGenerator.cpp
++++ b/src/gpu/GrAHardwareBufferImageGenerator.cpp
+@@ -11,6 +11,7 @@
+ #define GL_GLEXT_PROTOTYPES
+ #define EGL_EGLEXT_PROTOTYPES
+ #include "GrAHardwareBufferImageGenerator.h"
++#include "GrShaderCaps.h"
+ 
+ #include <android/hardware_buffer.h>
+ 
+@@ -172,13 +173,20 @@ sk_sp<GrTextureProxy> GrAHardwareBufferImageGenerator::makeProxy(GrContext* cont
+         SkDebugf("Could not create EGL image, err = (%#x)", (int) eglGetError() );
+         return nullptr;
+     }
++    // Without external texture support in the shaders (driver without
++    // GL_OES_EGL_image_external_essl3 on a GLES 3 context), bind the image as a 2D texture.
++    const GrShaderCaps* shaderCaps = context->caps()->shaderCaps();
++    const GrGLenum target = shaderCaps->externalTextureSupport() &&
++                                    !shaderCaps->externalTextureNeedsESSL1()
++                                    ? GL_TEXTURE_EXTERNAL_OES
++                                    : GL_TEXTURE_2D;
+     GrGLuint texID;
+     glGenTextures(1, &texID);
+     if (!texID) {
+         eglDestroyImageKHR(display, image);
+         return nullptr;
+     }
+-    glBindTexture(GL_TEXTURE_EXTERNAL_OES, texID);
++    glBindTexture(target, texID);
+     GLenum status = GL_NO_ERROR;
+     if ((status = glGetError()) != GL_NO_ERROR) {
+         SkDebugf("glBindTexture failed (%#x)", (int) status);
+@@ -186,7 +194,7 @@ sk_sp<GrTextureProxy> GrAHardwareBufferImageGenerator::makeProxy(GrContext* cont
+         eglDestroyImageKHR(display, image);
+         return nullptr;
+     }
+-    glEGLImageTargetTexture2DOES(GL_TEXTURE_EXTERNAL_OES, image);
++    glEGLImageTargetTexture2DOES(target, image);
+     if ((status = glGetError()) != GL_NO_ERROR) {
+         SkDebugf("glEGLImageTargetTexture2DOES failed (%#x)", (int) status);
+         glDeleteTextures(1, &texID);
+@@ -196,7 +204,7 @@ sk_sp<GrTextureProxy> GrAHardwareBufferImageGenerator::makeProxy(GrContext* cont
+     context->resetContext(kTextureBinding_GrGLBackendState);
+ 
+     GrGLTextureInfo textureInfo;
+-    textureInfo.fTarget = GL_TEXTURE_EXTERNAL_OES;
++    textureInfo.fTarget = target;
+     textureInfo.fID = texID;
+ 
+     GrPixelConfig pixelConfig;
+diff --git a/src/gpu/gl/GrGLCaps.cpp b/src/gpu/gl/GrGLCaps.cpp
+index 8b0235b..3f9f42b 100644
+--- a/src/gpu/gl/GrGLCaps.cpp
++++ b/src/gpu/gl/GrGLCaps.cpp
+@@ -368,8 +368,15 @@ void GrGLCaps::init(const GrContextOptions& contextOptions,
+             // multitexturing for simplicity's sake.
+             fShaderCaps->fDisableImageMultitexturingDstRectAreaThreshold = 0;
+             break;
+-        default:
++        default: {
++            // Vivante (GC7000UL): in a multitexture draw every image reads the first texture.
++            const GrGLubyte* vendor;
++            GR_GL_CALL_RET(gli, vendor, GetString(GR_GL_VENDOR));
++            if (vendor && strstr(reinterpret_cast<const char*>(vendor), "Vivante")) {
++                fShaderCaps->fDisableImageMultitexturingDstRectAreaThreshold = 0;
++            }
+             break;
++        }
+     }
+ 
+     // SGX and Mali GPUs that are based on a tiled-deferred architecture that have trouble with
+@@ -765,11 +772,17 @@ void GrGLCaps::initGLSL(const GrGLContextInfo& ctxInfo, const GrGLInterface* gli
+                    ctxInfo.hasExtension("OES_EGL_image_external_essl3")) {
+             // At least one driver has been found that has this extension without the "GL_" prefix.
+             shaderCaps->fExternalTextureSupport = true;
++        } else if (kGLES_GrGLStandard == standard) {
++            // samplerExternalOES only compiles in GLSL ES 1.00 shaders on this driver: programs
++            // that sample an external texture are converted (GrGLProgramBuilder).
++            shaderCaps->fExternalTextureSupport = true;
++            shaderCaps->fExternalTextureNeedsESSL1 = true;
+         }
+     }
+ 
+     if (shaderCaps->fExternalTextureSupport) {
+-        if (ctxInfo.glslGeneration() == k110_GrGLSLGeneration) {
++        if (ctxInfo.glslGeneration() == k110_GrGLSLGeneration ||
++            shaderCaps->fExternalTextureNeedsESSL1) {
+             shaderCaps->fExternalTextureExtensionString = "GL_OES_EGL_image_external";
+         } else {
+             shaderCaps->fExternalTextureExtensionString = "GL_OES_EGL_image_external_essl3";
+diff --git a/src/gpu/gl/builders/GrGLProgramBuilder.cpp b/src/gpu/gl/builders/GrGLProgramBuilder.cpp
+index 1edd19b..9abef5f 100644
+--- a/src/gpu/gl/builders/GrGLProgramBuilder.cpp
++++ b/src/gpu/gl/builders/GrGLProgramBuilder.cpp
+@@ -26,6 +26,9 @@
+ #include "glsl/GrGLSLProgramDataManager.h"
+ #include "glsl/GrGLSLXferProcessor.h"
+ 
++#include <ctype.h>
++#include <string.h>
++
+ #define GL_CALL(X) GR_GL_CALL(this->gpu()->glInterface(), X)
+ #define GL_CALL_RET(R, X) GR_GL_CALL_RET(this->gpu()->glInterface(), R, X)
+ 
+@@ -76,6 +79,66 @@ const GrCaps* GrGLProgramBuilder::caps() const {
+     return fGpu->caps();
+ }
+ 
++// Converts GLSL ES 3.00 generated by SkSL to GLSL ES 1.00, for programs that sample an external
++// texture on drivers that only accept samplerExternalOES in ES 1.00 shaders. Global in/out
++// declarations become attribute/varying, the fragment output becomes gl_FragColor, flat is dropped
++// and texture()/textureProj() become texture2D()/texture2DProj(). Constructs without an ES 1.00
++// equivalent make the compile fail (the draw is skipped, as without external texture support).
++static SkSL::String convert_to_essl1(const SkSL::String& in, bool fragment) {
++    SkSL::String out;
++    size_t pos = 0;
++    while (pos < in.size()) {
++        size_t end = in.find('\n', pos);
++        if (end == std::string::npos) {
++            end = in.size();
++        }
++        std::string line(in.c_str() + pos, end - pos);
++        pos = end + 1;
++        size_t ind = line.find_first_not_of(" \t");
++        std::string lead = ind == std::string::npos ? line : line.substr(0, ind);
++        std::string body = ind == std::string::npos ? std::string() : line.substr(ind);
++        if (body.compare(0, 8, "#version") == 0) {
++            body = "#version 100";
++        } else {
++            if (body.compare(0, 5, "flat ") == 0) {
++                body = body.substr(5);
++            }
++            if (fragment && body.compare(0, 4, "out ") == 0 &&
++                body.find("sk_FragColor;") != std::string::npos) {
++                continue;  // gl_FragColor is used instead
++            }
++            if (body.compare(0, 3, "in ") == 0) {
++                body = (fragment ? "varying " : "attribute ") + body.substr(3);
++            } else if (!fragment && body.compare(0, 4, "out ") == 0) {
++                body = "varying " + body.substr(4);
++            }
++        }
++        // Replace whole-word identifiers.
++        static const char* const kFrom[] = {"sk_FragColor", "textureProj", "texture"};
++        static const char* const kTo[] = {"gl_FragColor", "texture2DProj", "texture2D"};
++        for (int i = 0; i < 3; i++) {
++            if (!fragment && i == 0) {
++                continue;
++            }
++            const std::string from(kFrom[i]);
++            size_t p = 0;
++            while ((p = body.find(from, p)) != std::string::npos) {
++                size_t e = p + from.size();
++                bool startOk = p == 0 || !(isalnum((unsigned char)body[p - 1]) || body[p - 1] == '_');
++                bool endOk = e >= body.size() || !(isalnum((unsigned char)body[e]) || body[e] == '_');
++                if (startOk && endOk) {
++                    body.replace(p, from.size(), kTo[i]);
++                    p += strlen(kTo[i]);
++                } else {
++                    p = e;
++                }
++            }
++        }
++        out.append((lead + body + "\n").c_str());
++    }
++    return out;
++}
++
+ bool GrGLProgramBuilder::compileAndAttachShaders(const char* glsl,
+                                                  int length,
+                                                  GrGLuint programId,
+@@ -198,6 +261,11 @@ GrGLProgram* GrGLProgramBuilder::finalize() {
+         if (inputs.fRTHeight) {
+             this->addRTHeightUniform(SKSL_RTHEIGHT_NAME);
+         }
++        const bool essl1 = settings.fCaps->externalTextureNeedsESSL1() &&
++                           glsl.find("samplerExternalOES") != std::string::npos;
++        if (essl1) {
++            glsl = convert_to_essl1(glsl, true);
++        }
+         if (!this->compileAndAttachShaders(glsl.c_str(), glsl.size(), programID,
+                                            GR_GL_FRAGMENT_SHADER, &shadersToDelete, settings,
+                                            inputs)) {
+@@ -212,6 +280,9 @@ GrGLProgram* GrGLProgramBuilder::finalize() {
+                                                          fVS.fCompilerStrings.count(),
+                                                          settings,
+                                                          &glsl);
++        if (essl1) {
++            glsl = convert_to_essl1(glsl, false);
++        }
+         if (!this->compileAndAttachShaders(glsl.c_str(), glsl.size(), programID,
+                                            GR_GL_VERTEX_SHADER, &shadersToDelete, settings,
+                                            inputs)) {
+-- 
+2.17.1
+

@@ -1,0 +1,155 @@
+From f1010778bc7e58eb518d5fd7249ea2e99f605756 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 2 Dec 2026 06:04:11 +0100
+Subject: [PATCH 9/9] coreprimevelte: SystemUI: quick settings pages without
+ per-frame redraws
+
+- CarrierText: marquee only while the view is visible. A hidden carrier text kept its marquee ticking every vsync whenever the shade had window focus.
+- PagedTileLayout: the pages are deselected while they move (a long tile label marquee redrew its page every frame during the swipe) and reselected when idle.
+- PageIndicator: the dots no longer morph. Each page change inflated two animated vectors from XML on the UI thread and re-rasterized them every frame; the content description is only rebuilt when the page changes.
+
+Quick settings page swipes (HWUI GL pipeline): 92-96% -> 99-100% of frames at 60 fps towards page 1; with the Skia GL pipeline 98-99% -> 100% both ways.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: If06f4a7489b59f24234331420278e696d95b11ec
+---
+ .../src/com/android/keyguard/CarrierText.java | 26 ++++++++++++++++---
+ .../android/systemui/qs/PageIndicator.java    | 23 +++++++++++++---
+ .../android/systemui/qs/PagedTileLayout.java  | 17 ++++++++++++
+ 3 files changed, 58 insertions(+), 8 deletions(-)
+
+diff --git a/packages/SystemUI/src/com/android/keyguard/CarrierText.java b/packages/SystemUI/src/com/android/keyguard/CarrierText.java
+index a0a36878..139afa34 100644
+--- a/packages/SystemUI/src/com/android/keyguard/CarrierText.java
++++ b/packages/SystemUI/src/com/android/keyguard/CarrierText.java
+@@ -71,11 +71,13 @@ public class CarrierText extends TextView {
+         }
+ 
+         public void onFinishedGoingToSleep(int why) {
+-            setSelected(false);
++            mMarqueeAllowed = false;
++            updateMarquee();
+         };
+ 
+         public void onStartedWakingUp() {
+-            setSelected(true);
++            mMarqueeAllowed = true;
++            updateMarquee();
+         };
+ 
+         @Override
+@@ -272,8 +274,24 @@ public class CarrierText extends TextView {
+         super.onFinishInflate();
+         mSeparator = getResources().getString(
+                 com.android.internal.R.string.kg_text_message_separator);
+-        boolean shouldMarquee = KeyguardUpdateMonitor.getInstance(mContext).isDeviceInteractive();
+-        setSelected(shouldMarquee); // Allow marquee to work.
++        mMarqueeAllowed = KeyguardUpdateMonitor.getInstance(mContext).isDeviceInteractive();
++        updateMarquee(); // Allow marquee to work.
++    }
++
++    // A hidden TextView keeps its marquee running (a frame callback every vsync): only select
++    // the view, which starts the marquee, while it is visible.
++    private boolean mMarqueeAllowed;
++    private boolean mAggregatedVisible;
++
++    private void updateMarquee() {
++        setSelected(mMarqueeAllowed && mAggregatedVisible);
++    }
++
++    @Override
++    public void onVisibilityAggregated(boolean isVisible) {
++        super.onVisibilityAggregated(isVisible);
++        mAggregatedVisible = isVisible;
++        updateMarquee();
+     }
+ 
+     @Override
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/PageIndicator.java b/packages/SystemUI/src/com/android/systemui/qs/PageIndicator.java
+index aa2f8d17..99464067 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/PageIndicator.java
++++ b/packages/SystemUI/src/com/android/systemui/qs/PageIndicator.java
+@@ -66,10 +66,20 @@ public class PageIndicator extends ViewGroup {
+         setIndex(mPosition >> 1);
+     }
+ 
++    // pxa1908: the dots do not morph (each change inflated two animated vectors from XML on the
++    // UI thread, then re-rasterized and uploaded them every frame during the page swipe).
++    private static final boolean ANIMATE_DOTS = false;
++    private int mDescIndex = -1;
++    private int mDescCount = -1;
++
+     public void setLocation(float location) {
+         int index = (int) location;
+-        setContentDescription(getContext().getString(R.string.accessibility_quick_settings_page,
+-                (index + 1), getChildCount()));
++        if (index != mDescIndex || getChildCount() != mDescCount) {
++            mDescIndex = index;
++            mDescCount = getChildCount();
++            setContentDescription(getContext().getString(
++                    R.string.accessibility_quick_settings_page, (index + 1), getChildCount()));
++        }
+         int position = index << 1 | ((location != index) ? 1 : 0);
+         if (DEBUG) Log.d(TAG, "setLocation " + location + " " + index + " " + position);
+ 
+@@ -88,7 +98,7 @@ public class PageIndicator extends ViewGroup {
+     }
+ 
+     private void setPosition(int position) {
+-        if (isVisibleToUser() && Math.abs(mPosition - position) == 1) {
++        if (ANIMATE_DOTS && isVisibleToUser() && Math.abs(mPosition - position) == 1) {
+             animate(mPosition, position);
+         } else {
+             if (DEBUG) Log.d(TAG, "Skipping animation " + isVisibleToUser() + " " + mPosition
+@@ -104,7 +114,10 @@ public class PageIndicator extends ViewGroup {
+             ImageView v = (ImageView) getChildAt(i);
+             // Clear out any animation positioning.
+             v.setTranslationX(0);
+-            v.setImageResource(R.drawable.major_a_b);
++            if (ANIMATE_DOTS || v.getTag() != DOT_SET) {
++                v.setImageResource(R.drawable.major_a_b);
++                v.setTag(DOT_SET);
++            }
+             v.setAlpha(getAlpha(i == index));
+         }
+     }
+@@ -144,6 +157,8 @@ public class PageIndicator extends ViewGroup {
+         mAnimating = true;
+     }
+ 
++    private static final Object DOT_SET = new Object();
++
+     private float getAlpha(boolean isMajor) {
+         return isMajor ? 1 : MINOR_ALPHA;
+     }
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/PagedTileLayout.java b/packages/SystemUI/src/com/android/systemui/qs/PagedTileLayout.java
+index 7955d3af..4b44af4d 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/PagedTileLayout.java
++++ b/packages/SystemUI/src/com/android/systemui/qs/PagedTileLayout.java
+@@ -362,6 +362,23 @@ public class PagedTileLayout extends ViewPager implements QSTileLayout {
+                     }
+                 }
+ 
++                @Override
++                public void onPageScrollStateChanged(int state) {
++                    final boolean moving = state != SCROLL_STATE_IDLE;
++                    if (moving) {
++                        // A scrolling tile label (marquee) would redraw its page every frame.
++                        setImportantForAccessibility(
++                                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
++                        for (TilePage page : mPages) {
++                            page.setSelected(false);
++                        }
++                        setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
++                    }
++                    if (!moving) {
++                        updateSelected();
++                    }
++                }
++
+                 @Override
+                 public void onPageScrolled(int position, float positionOffset,
+                         int positionOffsetPixels) {
+-- 
+2.17.1
+
