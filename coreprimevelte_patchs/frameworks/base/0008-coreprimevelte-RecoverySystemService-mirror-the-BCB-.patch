@@ -1,0 +1,69 @@
+From 6cfd6622df4076fc13afc2f41a31c4b19117b7ed Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Mon, 7 Dec 2026 02:30:14 +0100
+Subject: [PATCH 8/8] coreprimevelte: RecoverySystemService: mirror the BCB
+ command to /cache/recovery/command
+
+TWRP builds without a /misc fstab entry (TWRP 3.0.2 for coreprimevelte) never see the arguments Android 9 writes to the bootloader control block, so a factory reset from Settings only rebooted into TWRP. Once uncrypt has set up the BCB, also write the command to /cache/recovery/command, which they read; delete the file when the BCB is cleared. A recovery that reads the BCB clears both.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ia3d63dcdf1d453cf23b50596cee41ddab8a4865a
+---
+ .../android/server/RecoverySystemService.java | 27 +++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+
+diff --git a/services/core/java/com/android/server/RecoverySystemService.java b/services/core/java/com/android/server/RecoverySystemService.java
+index 1517887e..2468675d 100644
+--- a/services/core/java/com/android/server/RecoverySystemService.java
++++ b/services/core/java/com/android/server/RecoverySystemService.java
+@@ -58,6 +58,9 @@ public final class RecoverySystemService extends SystemService {
+ 
+     private static final int SOCKET_CONNECTION_MAX_RETRY = 30;
+ 
++    // The recovery's command file, which recoveries without a /misc partition read instead of the BCB.
++    private static final File RECOVERY_DIR = new File("/cache/recovery");
++
+     private static final Object sRequestLock = new Object();
+ 
+     private Context mContext;
+@@ -255,6 +258,29 @@ public final class RecoverySystemService extends SystemService {
+             return socket;
+         }
+ 
++        /**
++         * Recoveries that do not use /misc (TWRP builds without a /misc fstab entry) only read the
++         * arguments from /cache/recovery/command: write the BCB command there too, one argument per
++         * line, and remove it when the BCB is cleared. A recovery that reads the BCB clears both.
++         */
++        private void mirrorBcbToCommandFile(boolean isSetup, String command) {
++            final File commandFile = new File(RECOVERY_DIR, "command");
++            if (!isSetup) {
++                commandFile.delete();
++                return;
++            }
++            FileWriter writer = null;
++            try {
++                RECOVERY_DIR.mkdirs();
++                writer = new FileWriter(commandFile);
++                writer.write(command);
++            } catch (IOException e) {
++                Slog.w(TAG, "Failed to write " + commandFile, e);
++            } finally {
++                IoUtils.closeQuietly(writer);
++            }
++        }
++
+         private boolean setupOrClearBcb(boolean isSetup, String command) {
+             mContext.enforceCallingOrSelfPermission(android.Manifest.permission.RECOVERY, null);
+ 
+@@ -301,6 +327,7 @@ public final class RecoverySystemService extends SystemService {
+                 if (status == 100) {
+                     Slog.i(TAG, "uncrypt " + (isSetup ? "setup" : "clear") +
+                             " bcb successfully finished.");
++                    mirrorBcbToCommandFile(isSetup, command);
+                 } else {
+                     // Error in /system/bin/uncrypt.
+                     Slog.e(TAG, "uncrypt failed with status: " + status);
+-- 
+2.17.1
+

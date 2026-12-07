@@ -1,7 +1,7 @@
-From 8c9b4c066f54a75e9caa44e00bc775bcd6c6985a Mon Sep 17 00:00:00 2001
+From 934024d770e8ed8c07b7697b517b5961b48682e1 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Mon, 30 Nov 2026 03:09:32 +0100
-Subject: [PATCH 4/7] coreprimevelte: ZygoteInit: compile the shared library
+Subject: [PATCH 4/8] coreprimevelte: ZygoteInit: compile the shared library
  jars
 
 org.apache.http.legacy and javax.obex are not compiled by anything without a preopted system image; every app using them extracted and interpreted its own copy.

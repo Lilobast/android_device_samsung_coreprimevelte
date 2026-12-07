@@ -1,7 +1,7 @@
-From 914609746b984482bc43d91ec7d135689b42c5b1 Mon Sep 17 00:00:00 2001
+From 091d5d3a81b29d7e26577fe5cd01147148286327 Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Tue, 1 Dec 2026 04:10:22 +0100
-Subject: [PATCH 6/7] coreprimevelte: hwui: create the GL context and the
+Subject: [PATCH 6/8] coreprimevelte: hwui: create the GL context and the
  cached programs early (debug.hwui.early_init)
 
 The context takes 50 ms, in the first frame of an app. Do it on the render thread while the activity is created.

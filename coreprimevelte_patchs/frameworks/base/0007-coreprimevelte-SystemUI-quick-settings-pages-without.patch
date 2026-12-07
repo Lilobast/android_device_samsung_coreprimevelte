@@ -1,7 +1,7 @@
-From 1817b99a92a81667a606a4426fececb9a94d94c6 Mon Sep 17 00:00:00 2001
+From 801f326653ae8b47ad2ddb71ee3b4c3f2026b21b Mon Sep 17 00:00:00 2001
 From: builder <builder@localhost>
 Date: Wed, 2 Dec 2026 06:04:11 +0100
-Subject: [PATCH 7/7] coreprimevelte: SystemUI: quick settings pages without
+Subject: [PATCH 7/8] coreprimevelte: SystemUI: quick settings pages without
  per-frame redraws
 
 - CarrierText: marquee only while the view is visible. A hidden carrier text kept its marquee ticking every vsync whenever the shade had window focus.
