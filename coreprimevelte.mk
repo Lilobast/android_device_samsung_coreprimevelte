@@ -65,14 +65,15 @@ PRODUCT_PACKAGES += busybox
 # Inherit from 
 $(call inherit-product, device/samsung/pxa1908-common/pxa1908-common.mk)
 
-# USB: file transfer (MTP) by default; userdebug builds append adb
+# USB: file transfer (MTP) only. USB debugging is off on a clean install: turn it on in
+# Developer options (ro.adb.secure=1, so the build does not append adb by itself).
 PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
-    persist.sys.usb.config=mtp,adb
+    persist.sys.usb.config=mtp
 
-# Root access: adb only ("adb root" keeps working; no root for apps). adb asks for
-# authorization on the phone (ro.secure/ro.adb.secure stay at the userdebug defaults).
+# Root access: off on a clean install ("adb root" is refused). Developer options >
+# Root access > ADB only turns adb root on.
 PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
-    persist.sys.root_access=2
+    persist.sys.root_access=0
 
 
 # HWUI: the Skia GL pipeline (with the external/skia fixes for the Vivante GC7000UL) renders the
