@@ -73,7 +73,8 @@ lib/libgputex.so
 lib/libVSC.so
 lib/libGLSLC.so
 
-# Keystore
+# Keystore (teec_sstd_ca: TEE secure storage the keystore TA keeps its keys in, from G361FXXU1APB1)
+bin/teec_sstd_ca
 lib/hw/keystore.default.so
 lib/hw/keystore.mrvl.so
 lib/libtee_client.so
