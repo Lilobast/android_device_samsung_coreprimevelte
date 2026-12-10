@@ -53,7 +53,8 @@ lib/libsecnativefeature.so
 
 # GPS
 lib/hw/gps.mrvl.so
-lib/libagps_hal.so
+# Patched (GPS week rollover: week epoch 1024 -> 2048 in mainInitWeekEpoch, offset 0x2e0172); stock md5 1012c9d3415e0d83f752e232057ede3d
+lib/libagps_hal.so|295ce7c45d0b72915b5fd3b7c2679dae588c4395
 lib/libmtelif.so
 lib/libmtel.so
 

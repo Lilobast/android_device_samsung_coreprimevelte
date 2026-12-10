@@ -1,0 +1,95 @@
+From 8e60b67fe22dd2428b168bd9ffdff0defab69869 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 9 Dec 2026 23:33:11 +0100
+Subject: [PATCH] coreprimevelte: SupplicantStaIfaceHal: no deadlock on a late
+ supplicant death
+
+Turning Wi-Fi on restarts wpa_supplicant. When the old instance's death notification arrived while
+WifiNative.setupInterfaceForClientMode was running, the binder thread held this class's mLock and
+waited for WifiNative's lock in the death handler, while the WifiStateMachine thread held
+WifiNative's lock and waited for mLock: Wi-Fi stuck at "enabling" and Settings hung until a reboot.
+
+As upstream did later: link each ISupplicant with a new cookie and ignore death notifications of
+an older instance, and call the death handler after releasing mLock.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I2806a87ce5f5a1ebcdc686f4f9dca2b7e2caa577
+---
+ .../server/wifi/SupplicantStaIfaceHal.java    | 30 +++++++++++++++++--
+ 1 file changed, 27 insertions(+), 3 deletions(-)
+
+diff --git a/service/java/com/android/server/wifi/SupplicantStaIfaceHal.java b/service/java/com/android/server/wifi/SupplicantStaIfaceHal.java
+index 5bf44ce..73bf599 100644
+--- a/service/java/com/android/server/wifi/SupplicantStaIfaceHal.java
++++ b/service/java/com/android/server/wifi/SupplicantStaIfaceHal.java
+@@ -106,6 +106,7 @@ public class SupplicantStaIfaceHal {
+     private HashMap<String, SupplicantStaNetworkHal> mCurrentNetworkRemoteHandles = new HashMap<>();
+     private HashMap<String, WifiConfiguration> mCurrentNetworkLocalConfigs = new HashMap<>();
+     private SupplicantDeathEventHandler mDeathEventHandler;
++    private long mDeathRecipientCookie = 0;
+     private final Context mContext;
+     private final WifiMonitor mWifiMonitor;
+ 
+@@ -128,18 +129,32 @@ public class SupplicantStaIfaceHal {
+     };
+     private final HwRemoteBinder.DeathRecipient mServiceManagerDeathRecipient =
+             cookie -> {
++                // Binder thread: clear our state under mLock, but call the death handler (which takes
++                // WifiNative's lock) after releasing it. WifiNative.setupInterfaceForClientMode holds
++                // WifiNative's lock and then takes mLock; doing both here in the other order deadlocks
++                // system_server (Wi-Fi stuck "enabling", Settings hangs).
++                SupplicantDeathEventHandler handler;
+                 synchronized (mLock) {
+                     Log.w(TAG, "IServiceManager died: cookie=" + cookie);
+-                    supplicantServiceDiedHandler();
++                    handler = clearStateOnDeathLocked();
+                     mIServiceManager = null; // Will need to register a new ServiceNotification
+                 }
++                if (handler != null) handler.onDeath();
+             };
+     private final HwRemoteBinder.DeathRecipient mSupplicantDeathRecipient =
+             cookie -> {
++                SupplicantDeathEventHandler handler;
+                 synchronized (mLock) {
+                     Log.w(TAG, "ISupplicant died: cookie=" + cookie);
+-                    supplicantServiceDiedHandler();
++                    if (cookie != mDeathRecipientCookie) {
++                        // A supplicant instance we already replaced (Wi-Fi off/on restarts it).
++                        Log.i(TAG, "Ignoring stale death notification, current cookie="
++                                + mDeathRecipientCookie);
++                        return;
++                    }
++                    handler = clearStateOnDeathLocked();
+                 }
++                if (handler != null) handler.onDeath();
+             };
+ 
+ 
+@@ -225,7 +240,7 @@ public class SupplicantStaIfaceHal {
+         synchronized (mLock) {
+             if (mISupplicant == null) return false;
+             try {
+-                if (!mISupplicant.linkToDeath(mSupplicantDeathRecipient, 0)) {
++                if (!mISupplicant.linkToDeath(mSupplicantDeathRecipient, ++mDeathRecipientCookie)) {
+                     Log.wtf(TAG, "Error on linkToDeath on ISupplicant");
+                     supplicantServiceDiedHandler();
+                     return false;
+@@ -479,6 +494,15 @@ public class SupplicantStaIfaceHal {
+         }
+     }
+ 
++    /** Death cleanup without the death handler; returns the handler to call after releasing mLock. */
++    private SupplicantDeathEventHandler clearStateOnDeathLocked() {
++        for (String ifaceName : mISupplicantStaIfaces.keySet()) {
++            mWifiMonitor.broadcastSupplicantDisconnectionEvent(ifaceName);
++        }
++        clearState();
++        return mDeathEventHandler;
++    }
++
+     private void supplicantServiceDiedHandler() {
+         synchronized (mLock) {
+             for (String ifaceName : mISupplicantStaIfaces.keySet()) {
+-- 
+2.17.1
+

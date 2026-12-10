@@ -14,3 +14,4 @@ system/core 976019d07ad1c007043b78450857f428a1440f06
 system/nfc 6ea4e00c886e05116d1d6058fb4cf40e0ccdb70b
 vendor/lineage 64ab602c30f36934a304d3e5e418be2179861915
 external/skia bfdc5ebd1697b06f1ececcaf9c748d00b738b2fa
+frameworks/opt/net/wifi 934ca88f867996977ed25366f8abdc25584e46bb

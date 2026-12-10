@@ -1,0 +1,62 @@
+From 152f1d6a26518850337f66112f5d5fda596a3073 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 9 Dec 2026 23:49:47 +0100
+Subject: [PATCH] coreprimevelte: WifiNative: forget a stopped supplicant at
+ once
+
+Turning Wi-Fi on from scan-only mode stops wpa_supplicant and starts it again. StopSupplicant waits
+for the init service to stop, but SupplicantStaIfaceHal kept the dead ISupplicant until its death
+notification arrived, so startSupplicant() found isInitializationComplete() already true, called
+the dead proxy and failed: Wi-Fi went back to off about 2 times in 5 on this phone.
+
+Clear the HAL state right after stopping the supplicant and make the old instance's death
+notification stale; the new instance is initialized when it registers.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I0529077fb246546e309cf5a8b95335347a055722
+---
+ .../server/wifi/SupplicantStaIfaceHal.java        | 15 +++++++++++++++
+ .../java/com/android/server/wifi/WifiNative.java  |  1 +
+ 2 files changed, 16 insertions(+)
+
+diff --git a/service/java/com/android/server/wifi/SupplicantStaIfaceHal.java b/service/java/com/android/server/wifi/SupplicantStaIfaceHal.java
+index 73bf599..0539591 100644
+--- a/service/java/com/android/server/wifi/SupplicantStaIfaceHal.java
++++ b/service/java/com/android/server/wifi/SupplicantStaIfaceHal.java
+@@ -494,6 +494,21 @@ public class SupplicantStaIfaceHal {
+         }
+     }
+ 
++    /**
++     * The supplicant was stopped on purpose (no STA iface left; the init service is stopped when this
++     * is called). Forget it now: until its death notification arrives, mISupplicant still points at
++     * the dead instance, so the next startSupplicant() saw isInitializationComplete() == true at once,
++     * used the old proxy and failed ("setupIface got null iface"), leaving Wi-Fi off. Its death
++     * notification becomes stale (new cookie) and is ignored; the new instance is picked up by
++     * mServiceNotificationCallback when it registers.
++     */
++    public void onSupplicantStopped() {
++        synchronized (mLock) {
++            mDeathRecipientCookie++;
++            clearState();
++        }
++    }
++
+     /** Death cleanup without the death handler; returns the handler to call after releasing mLock. */
+     private SupplicantDeathEventHandler clearStateOnDeathLocked() {
+         for (String ifaceName : mISupplicantStaIfaces.keySet()) {
+diff --git a/service/java/com/android/server/wifi/WifiNative.java b/service/java/com/android/server/wifi/WifiNative.java
+index bc599c1..662480f 100644
+--- a/service/java/com/android/server/wifi/WifiNative.java
++++ b/service/java/com/android/server/wifi/WifiNative.java
+@@ -363,6 +363,7 @@ public class WifiNative {
+                 if (!mWificondControl.disableSupplicant()) {
+                     Log.e(TAG, "Failed to disable supplicant");
+                 }
++                mSupplicantStaIfaceHal.onSupplicantStopped();
+             }
+         }
+     }
+-- 
+2.17.1
+

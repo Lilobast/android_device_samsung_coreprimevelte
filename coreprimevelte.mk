@@ -81,3 +81,6 @@ PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
 # debug.hwui.renderer=opengl switches apps back to the HWUI GL pipeline (read at app start).
 PRODUCT_PROPERTY_OVERRIDES += \
     debug.hwui.renderer=skiagl
+
+# Widevine L3 from a local-only folder, if present (blobs are not redistributable)
+$(call inherit-product-if-exists, vendor/samsung/widevine/widevine.mk)
