@@ -1,0 +1,36 @@
+From 1c4daed18658c197b770286d9df8272a88ec29b5 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Mon, 14 Dec 2026 20:04:06 +0100
+Subject: [PATCH] coreprimevelte: DisplayPowerController: no default brightness
+ config without a controller
+
+There is no AutomaticBrightnessController when the device has no light
+sensor (or auto-brightness is off in the config), and
+getDefaultBrightnessConfiguration() then threw a NullPointerException back
+to the caller: Device Health Services (com.google.android.apps.turbo)
+crashed at every start. Return null, as later Android versions do.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I358a9366f684339c9fadc2e8618a1c4002537ed1
+---
+ .../com/android/server/display/DisplayPowerController.java    | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/services/core/java/com/android/server/display/DisplayPowerController.java b/services/core/java/com/android/server/display/DisplayPowerController.java
+index af425708..27ec93dc 100644
+--- a/services/core/java/com/android/server/display/DisplayPowerController.java
++++ b/services/core/java/com/android/server/display/DisplayPowerController.java
+@@ -595,6 +595,10 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+     }
+ 
+     public BrightnessConfiguration getDefaultBrightnessConfiguration() {
++        // No controller without a light sensor (or with auto-brightness off in the config)
++        if (mAutomaticBrightnessController == null) {
++            return null;
++        }
+         return mAutomaticBrightnessController.getDefaultConfig();
+     }
+ 
+-- 
+2.17.1
+

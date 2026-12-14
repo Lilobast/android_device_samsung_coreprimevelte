@@ -1,0 +1,81 @@
+From 36a6b596b862680a43fd26c003eea7ff884db064 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Mon, 14 Dec 2026 20:04:06 +0100
+Subject: [PATCH] coreprimevelte: LineageSettingsProvider: device default for
+ the volume panel side
+
+def_volume_panel_on_left (false) sets LineageSettings.Secure.VOLUME_PANEL_ON_LEFT
+when the database is created, so a device overlay can put the volume panel next
+to its volume keys. Database version 13 adds it to existing installs where the
+user hasn't chosen a side yet.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ie25a4c696ac48f615c5314b78286b95e1db6f164
+---
+ .../res/values/defaults.xml                   |  4 ++++
+ .../LineageDatabaseHelper.java                | 20 ++++++++++++++++++-
+ 2 files changed, 23 insertions(+), 1 deletion(-)
+
+diff --git a/packages/LineageSettingsProvider/res/values/defaults.xml b/packages/LineageSettingsProvider/res/values/defaults.xml
+index a877c14..5e3d9a2 100644
+--- a/packages/LineageSettingsProvider/res/values/defaults.xml
++++ b/packages/LineageSettingsProvider/res/values/defaults.xml
+@@ -35,6 +35,10 @@
+     <!-- Default for LineageSettings.Secure.STATS_COLLECTION -->
+     <bool name="def_stats_collection">false</bool>
+ 
++    <!-- Default for LineageSettings.Secure.VOLUME_PANEL_ON_LEFT: devices with the volume keys
++         on the left edge can overlay this to true -->
++    <bool name="def_volume_panel_on_left">false</bool>
++
+     <!-- Default for LineageSettings.System.STATUS_BAR_BATTERY_STYLE
+          * 0: Display the battery as icon in portrait mode
+          * 1: Display the battery as a circle
+diff --git a/packages/LineageSettingsProvider/src/org/lineageos/lineagesettings/LineageDatabaseHelper.java b/packages/LineageSettingsProvider/src/org/lineageos/lineagesettings/LineageDatabaseHelper.java
+index 670b402..d508964 100644
+--- a/packages/LineageSettingsProvider/src/org/lineageos/lineagesettings/LineageDatabaseHelper.java
++++ b/packages/LineageSettingsProvider/src/org/lineageos/lineagesettings/LineageDatabaseHelper.java
+@@ -51,7 +51,7 @@ public class LineageDatabaseHelper extends SQLiteOpenHelper{
+     private static final boolean LOCAL_LOGV = false;
+ 
+     private static final String DATABASE_NAME = "lineagesettings.db";
+-    private static final int DATABASE_VERSION = 12;
++    private static final int DATABASE_VERSION = 13;
+ 
+     private static final String DATABASE_NAME_OLD = "cmsettings.db";
+ 
+@@ -429,6 +429,21 @@ public class LineageDatabaseHelper extends SQLiteOpenHelper{
+             }
+             upgradeVersion = 12;
+         }
++
++        if (upgradeVersion < 13) {
++            // Device default for the volume panel side. INSERT OR IGNORE: a side the user
++            // already picked is kept.
++            SQLiteStatement stmt = null;
++            try {
++                stmt = db.compileStatement("INSERT OR IGNORE INTO secure(name,value)"
++                        + " VALUES(?,?);");
++                loadBooleanSetting(stmt, LineageSettings.Secure.VOLUME_PANEL_ON_LEFT,
++                        R.bool.def_volume_panel_on_left);
++            } finally {
++                if (stmt != null) stmt.close();
++            }
++            upgradeVersion = 13;
++        }
+         // *** Remember to update DATABASE_VERSION above!
+     }
+ 
+@@ -509,6 +524,9 @@ public class LineageDatabaseHelper extends SQLiteOpenHelper{
+             loadBooleanSetting(stmt, LineageSettings.Secure.LOCKSCREEN_VISUALIZER_ENABLED,
+                     R.bool.def_lockscreen_visualizer);
+ 
++            loadBooleanSetting(stmt, LineageSettings.Secure.VOLUME_PANEL_ON_LEFT,
++                    R.bool.def_volume_panel_on_left);
++
+             loadStringSetting(stmt,
+                     LineageSettings.Secure.PROTECTED_COMPONENT_MANAGERS,
+                     R.string.def_protected_component_managers);
+-- 
+2.17.1
+

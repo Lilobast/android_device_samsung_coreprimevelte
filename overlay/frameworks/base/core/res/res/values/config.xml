@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The SM-G361F has no light sensor: hide adaptive brightness
+         (overrides mrvl-common, it could never work here) -->
+    <bool name="config_automatic_brightness_available">false</bool>
+
+    <!-- The capacitive back/recents keys have no backlight: hide the button backlight setting -->
+    <integer name="config_buttonBrightnessSettingDefault">0</integer>
+</resources>
