@@ -1,0 +1,42 @@
+From 3c616a620f615ddc8b67c7ac620b6eae068aac19 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Tue, 15 Dec 2026 22:18:09 +0100
+Subject: [PATCH] coreprimevelte: SurfaceFlinger: optionally let the producer
+ hold more buffers
+
+debug.sf.max_dequeued_buffers (0 = unchanged) sets the max dequeued buffer
+count of each new layer. Behind HWC2On1Adapter the displayed buffer comes
+back one composition late, so a GPU bound app cannot overlap its CPU work
+with the GPU; one more buffer restores stock 3DMark scores.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I80f595df7b1c594b502c87d9c26be053092e1a3c
+---
+ services/surfaceflinger/BufferLayer.cpp | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/services/surfaceflinger/BufferLayer.cpp b/services/surfaceflinger/BufferLayer.cpp
+index 60941d5..efaa577 100644
+--- a/services/surfaceflinger/BufferLayer.cpp
++++ b/services/surfaceflinger/BufferLayer.cpp
+@@ -728,6 +728,17 @@ void BufferLayer::onFirstRef() {
+         mProducer->setMaxDequeuedBufferCount(2);
+     }
+ 
++    // debug.sf.max_dequeued_buffers (read for each new layer, 0 = keep the setting above): how
++    // many buffers the producer may hold at once. With an HWC1 composer behind HWC2On1Adapter the
++    // displayed buffer comes back one composition late, so with 2 an app that is GPU bound cannot
++    // prepare its next frame while the GPU draws the current one (eglSwapBuffers waits for the
++    // GPU); a third lets CPU and GPU work overlap. Buffers are allocated on demand, so a producer
++    // that never has more than two in flight does not get a third.
++    const int maxDequeued = property_get_int32("debug.sf.max_dequeued_buffers", 0);
++    if (maxDequeued > 0) {
++        mProducer->setMaxDequeuedBufferCount(maxDequeued);
++    }
++
+     const sp<const DisplayDevice> hw(mFlinger->getDefaultDisplayDevice());
+     updateTransformHint(hw);
+ }
+-- 
+2.17.1
+
