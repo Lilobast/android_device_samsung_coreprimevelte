@@ -23,6 +23,7 @@ on post-fs-data
 
     # create folder to save wifi/bt config files with mac address, and calibrate files
     mkdir /data/misc/wireless 0771 system system
+    restorecon_recursive /data/misc/wireless
 
     # give system access to wpa_supplicant.conf for backup and restore
     mkdir /data/misc/wifi 0770 wifi system
