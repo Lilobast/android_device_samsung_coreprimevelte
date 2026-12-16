@@ -1,0 +1,34 @@
+From ccb852000ff7a725f33f2f9cac9cfe807dc5a1aa Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 16 Dec 2026 14:58:20 +0100
+Subject: [PATCH] coreprimevelte: installd: run in the background cpuset
+
+On P, installd only lowers the priority of dex2oat (nice 10); it has no
+dex2oat CPU set option yet (dalvik.vm.dex2oat-cpu-set came with Q) and
+the PXA1908 kernel has no background cpu cgroup. A Play Store install or
+update therefore compiled on all four cores and app starts took 2.7x as
+long (Settings 512 -> 1407 ms). Started in the background cpuset (cores
+0-1 on this device), installd and the dex2oat it forks leave two cores
+to the UI: Settings starts in 802 ms during the same compile.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I09974eaa564958273773902c141cde0d03de7367
+---
+ cmds/installd/installd.rc | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/cmds/installd/installd.rc b/cmds/installd/installd.rc
+index 240aa49..0f86ca2 100644
+--- a/cmds/installd/installd.rc
++++ b/cmds/installd/installd.rc
+@@ -1,6 +1,7 @@
+ 
+ service installd /system/bin/installd
+     class main
++    writepid /dev/cpuset/background/tasks
+ 
+ on early-boot
+     mkdir /config/sdcardfs/extensions/1055
+-- 
+2.17.1
+
