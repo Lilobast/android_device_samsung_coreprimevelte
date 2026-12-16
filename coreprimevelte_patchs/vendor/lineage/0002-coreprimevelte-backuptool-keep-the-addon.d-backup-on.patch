@@ -1,0 +1,42 @@
+From 6597bc9c32ec1d09723b5daa2a779f5a9db08113 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 16 Dec 2026 03:14:42 +0100
+Subject: [PATCH] coreprimevelte: backuptool: keep the addon.d backup on /data
+ when there is room
+
+The OpenGApps nano backup (~500 MB) did not reliably fit in the RAM-backed
+/tmp of a 1 GB phone: files were lost during a ROM flash and the restore
+left no package installer, so system_server looped at boot.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I9a32e0c1352b2debccf3f6c4dddd0b4be3e1e9c7
+---
+ prebuilt/common/bin/backuptool.sh | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/prebuilt/common/bin/backuptool.sh b/prebuilt/common/bin/backuptool.sh
+index 7ab703e..2dd3092 100755
+--- a/prebuilt/common/bin/backuptool.sh
++++ b/prebuilt/common/bin/backuptool.sh
+@@ -3,7 +3,17 @@
+ # Backup and restore addon /system files
+ #
+ 
+-export C=/tmp/backupdir
++# The backup (OpenGApps nano: ~500 MB) does not reliably fit in the RAM-backed /tmp of a 1 GB
++# phone: files were lost and the restore left no package installer (system_server boot loop).
++# Keep it on /data when /data is mounted, writable and has 1 GB free; /tmp otherwise.
++C=/tmp/backupdir
++if grep -q " /data " /proc/mounts && [ -w /data ]; then
++  free_kb=$(df -k /data | tail -1 | awk '{print $(NF-2)}')
++  if [ -n "$free_kb" ] && [ "$free_kb" -gt 1048576 ] 2>/dev/null; then
++    C=/data/local/tmp/backuptool
++  fi
++fi
++export C
+ export SYSDEV="$(readlink -nf "$2")"
+ export SYSFS="$3"
+ export V=16.0
+-- 
+2.17.1
+
