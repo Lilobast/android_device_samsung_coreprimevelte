@@ -1,0 +1,38 @@
+From f2424824a0462e875f9d7d7339c0f0a5382a3e9f Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 16 Dec 2026 02:15:00 +0100
+Subject: [PATCH] coreprimevelte: ART: fault handler: no compiled code at the
+ fault PC is not ours
+
+IsInGeneratedCode dereferenced the OatQuickMethodHeader without a null
+check (later ART releases return false there). With host-compiled code a
+SIGSEGV in system_server then faulted again inside the handler and killed
+the process without a tombstone, on every Wi-Fi connect.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I975fcacdb2303a55c9e43d0bab933c7d0a52c354
+---
+ runtime/fault_handler.cc | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/runtime/fault_handler.cc b/runtime/fault_handler.cc
+index 671079b..d885605 100644
+--- a/runtime/fault_handler.cc
++++ b/runtime/fault_handler.cc
+@@ -328,6 +328,13 @@ bool FaultManager::IsInGeneratedCode(siginfo_t* siginfo, void* context, bool che
+   }
+ 
+   const OatQuickMethodHeader* method_header = method_obj->GetOatQuickMethodHeader(return_pc);
++  if (method_header == nullptr) {
++    // The method at the top of the stack has no compiled code containing the fault PC (as in later
++    // ART releases): not ours. Dereferencing it here faulted again inside the signal handler and
++    // killed the process without a tombstone.
++    VLOG(signals) << "no compiled code";
++    return false;
++  }
+ 
+   // We can be certain that this is a method now.  Check if we have a GC map
+   // at the return PC address.
+-- 
+2.17.1
+
